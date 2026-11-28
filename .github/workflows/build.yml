@@ -8,6 +8,7 @@ on:
     branches: [main]
     paths:
       - "mem_probe/**"
+      - "installer/**"
       - ".github/workflows/build.yml"
   workflow_dispatch:
 
@@ -66,6 +67,22 @@ jobs:
           sha256sum out/mem_probe.prx > out/sha256.txt
           cd out && zip -r ../mem_probe.zip .
 
+      - name: Build installer PKG
+        run: |
+          echo "Toolchain tools:"; ls "$OO_PS4_TOOLCHAIN/bin/linux"
+          chmod +x "$OO_PS4_TOOLCHAIN"/bin/linux/* || true
+          mkdir -p installer/sce_module installer/sce_sys/about
+          LIBC=$(find "$OO_PS4_TOOLCHAIN" -name libc.prx | head -1)
+          FIOS=$(find "$OO_PS4_TOOLCHAIN" -name libSceFios2.prx | head -1)
+          RIGHT=$(find "$OO_PS4_TOOLCHAIN" -name right.sprx | head -1)
+          echo "libc.prx: $LIBC  libSceFios2.prx: $FIOS  right.sprx: $RIGHT"
+          if [ -n "$LIBC" ]; then cp "$LIBC" installer/sce_module/; fi
+          if [ -n "$FIOS" ]; then cp "$FIOS" installer/sce_module/; fi
+          if [ -n "$RIGHT" ]; then cp "$RIGHT" installer/sce_sys/about/; fi
+          make -C installer PRX="$GITHUB_WORKSPACE/out/mem_probe.prx"
+          cp installer/*.pkg out/OlaLLM-Installer.pkg
+          ls -la out
+
       - name: Keep build as artifact
         uses: actions/upload-artifact@v4
         with:
@@ -77,6 +94,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release delete mem_probe -y --cleanup-tag || true
-          gh release create mem_probe out/mem_probe.prx out/plugins.ini mem_probe.zip \
+          gh release create mem_probe out/OlaLLM-Installer.pkg out/mem_probe.prx out/plugins.ini mem_probe.zip \
             --target "$GITHUB_SHA" -t "mem_probe (latest build)" \
-            -n "Memory test plugin. Copy mem_probe.prx to /data/GoldHEN/plugins/ and plugins.ini to /data/GoldHEN/ (or add its two lines to your existing plugins.ini). Built from ${GITHUB_SHA::8}."
+            -n "Easiest: put OlaLLM-Installer.pkg on a USB drive, install it with GoldHEN's Package Installer and open it. It installs the mem_probe plugin and later copies your results back to the USB. Manual option: copy mem_probe.prx to /data/GoldHEN/plugins/ and add plugins.ini's two lines to /data/GoldHEN/plugins.ini. Built from ${GITHUB_SHA::8}."

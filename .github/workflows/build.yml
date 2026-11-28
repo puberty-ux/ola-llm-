@@ -1,0 +1,81 @@
+name: Build plugins
+
+# Builds the GoldHEN plugins on GitHub's servers and publishes the .prx files
+# on the repo's Releases page, so no PC is needed.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "mem_probe/**"
+      - ".github/workflows/build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout this repo
+        uses: actions/checkout@v4
+
+      - name: Checkout GoldHEN plugin SDK
+        uses: actions/checkout@v4
+        with:
+          repository: GoldHEN/GoldHEN_Plugins_SDK
+          path: SDK
+
+      - name: Checkout GoldHEN plugins repo (shared helper code and build layout)
+        uses: actions/checkout@v4
+        with:
+          repository: GoldHEN/GoldHEN_Plugins_Repository
+          path: goldhen
+          fetch-depth: 0
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm zip
+          echo "OO_PS4_TOOLCHAIN=$GITHUB_WORKSPACE/OpenOrbis/PS4Toolchain" >> $GITHUB_ENV
+          echo "GOLDHEN_SDK=$GITHUB_WORKSPACE/SDK" >> $GITHUB_ENV
+
+      - name: Download OpenOrbis toolchain (same one GoldHEN's own builds use)
+        run: curl -sL https://github.com/illusion0001/OpenOrbis-PS4-Toolchain/releases/latest/download/toolchain.tar.gz | tar xz -C ./
+
+      - name: Build GoldHEN SDK
+        run: make -C "$GOLDHEN_SDK" PRINTF=1 DEBUGFLAGS=1
+
+      - name: Build mem_probe
+        run: |
+          cp -r mem_probe goldhen/plugin_src/
+          make -C goldhen/plugin_src/mem_probe
+          ls -la goldhen/bin/plugins/prx_final/
+
+      - name: Package
+        run: |
+          mkdir -p out
+          cp goldhen/bin/plugins/prx_final/mem_probe.prx out/
+          printf '[default]\n/data/GoldHEN/plugins/mem_probe.prx\n' > out/plugins.ini
+          sha256sum out/mem_probe.prx > out/sha256.txt
+          cd out && zip -r ../mem_probe.zip .
+
+      - name: Keep build as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mem_probe
+          path: out/
+
+      - name: Publish on Releases page
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete mem_probe -y --cleanup-tag || true
+          gh release create mem_probe out/mem_probe.prx out/plugins.ini mem_probe.zip \
+            --target "$GITHUB_SHA" -t "mem_probe (latest build)" \
+            -n "Memory test plugin. Copy mem_probe.prx to /data/GoldHEN/plugins/ and plugins.ini to /data/GoldHEN/ (or add its two lines to your existing plugins.ini). Built from ${GITHUB_SHA::8}."

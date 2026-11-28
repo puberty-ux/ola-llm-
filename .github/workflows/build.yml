@@ -53,6 +53,7 @@ jobs:
 
       - name: Build mem_probe
         run: |
+          mkdir -p goldhen/bin/plugins/prx_final goldhen/bin/plugins/elf_final
           cp -r mem_probe goldhen/plugin_src/
           make -C goldhen/plugin_src/mem_probe
           ls -la goldhen/bin/plugins/prx_final/

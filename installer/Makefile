@@ -2,7 +2,7 @@
 # Needs OO_PS4_TOOLCHAIN and the built plugin path in PRX (see .github/workflows/build.yml).
 
 TITLE       := Ola LLM Installer
-VERSION     := 1.00
+VERSION     := 1.01
 TITLE_ID    := OLAL00001
 CONTENT_ID  := IV0000-OLAL00001_00-OLALLMINSTALLER0
 

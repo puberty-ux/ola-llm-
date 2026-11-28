@@ -196,7 +196,7 @@ int main(void)
         snprintf(msg, sizeof(msg), "Ola installer: setup FAILED\nplugin copy: %s\nplugins.ini: %s",
                  prx_ok ? "ok" : "failed", ini < 0 ? "failed" : "ok");
     } else {
-        int n = snprintf(msg, sizeof(msg), "Ola installer: mem_probe installed%s\n"
+        int n = snprintf(msg, sizeof(msg), "Ola installer: mem_probe 1.1 installed%s\n"
                          "Turn on GoldHEN > Plugins > Enable plugins, then start your game.",
                          ini == 1 ? " and added to plugins.ini" : "");
         if (results > 0)

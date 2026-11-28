@@ -7,13 +7,14 @@ It only reads the kernel's memory map. It allocates nothing, hooks nothing and n
 
 ## What it does
 
-- Every 10 seconds it measures free direct memory (the GPU's memory) and free flexible memory.
+- Every 2 seconds it measures free direct memory (the GPU's memory): the free total, the biggest free block, and the 4 biggest blocks together.
+- It also watches every memory allocation and release the game makes, so short peaks between samples are still caught, and it counts any allocation the game itself failed.
 - It appends a line to `/data/GoldHEN/mem_probe/<TITLEID>.log`.
 - It keeps the session's **worst moment** in `/data/GoldHEN/mem_probe/<TITLEID>_summary.txt`, with a verdict:
   - `2B model fits`: at least ~1.5 GiB in one block (Qwen3.5-2B, smarter)
   - `0.8B model fits`: at least ~0.7 GiB in one block (Qwen3.5-0.8B)
   - `no model fits`: we'd need option 2 (the AI on your PC or phone over Wi-Fi)
-- **Hold R1 + TOUCHPAD for 2 seconds** to see the numbers right away as a notification.
+- **Hold R1 + TOUCHPAD for 2 seconds** to see the numbers right away as a notification. It also writes a MARK line into the log, so you can tag moments like a big fight.
   (In Spider-Man the touchpad also opens the map. That's harmless; just close it.)
 
 ## Build it (on a Windows PC, using WSL)

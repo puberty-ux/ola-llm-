@@ -80,7 +80,11 @@ jobs:
           if [ -n "$LIBC" ]; then cp "$LIBC" installer/sce_module/; fi
           if [ -n "$FIOS" ]; then cp "$FIOS" installer/sce_module/; fi
           if [ -n "$RIGHT" ]; then cp "$RIGHT" installer/sce_sys/about/; fi
-          make -C installer PRX="$GITHUB_WORKSPACE/out/mem_probe.prx"
+          make -C installer PRX="$GITHUB_WORKSPACE/out/mem_probe.prx" pkg.gp4
+          # PkgTool.Core is an old .NET build that needs libssl1.1, which only older Ubuntu has.
+          docker run --rm -e DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 \
+            -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE/installer" ubuntu:20.04 \
+            bash -c "apt-get update -qq && apt-get install -y -qq libssl1.1 >/dev/null && $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core pkg_build pkg.gp4 ."
           cp installer/*.pkg out/OlaLLM-Installer.pkg
           ls -la out
 

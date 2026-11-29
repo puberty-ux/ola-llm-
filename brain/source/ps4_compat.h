@@ -8,6 +8,11 @@ extern "C" {
 
 #include <sys/types.h>
 
+/* ggml uses alloca() on FreeBSD without <alloca.h>. */
+#ifndef alloca
+#define alloca __builtin_alloca
+#endif
+
 #ifdef __cplusplus
 }
 #endif

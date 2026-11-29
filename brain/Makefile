@@ -20,7 +20,8 @@ PKGTOOL     := $(TOOLCHAIN)/bin/$(CDIR)/PkgTool.Core
 
 COMMON      := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -c -O2 -Wall \
                -march=btver2 -mtune=btver2 -nostdlibinc -isystem $(TOOLCHAIN)/include \
-               -D__PS4__=1 -D__ORBIS__=1 -include source/ps4_compat.h
+               -D__PS4__=1 -D__ORBIS__=1 -D_BSD_SOURCE -D_DEFAULT_SOURCE -D_GNU_SOURCE -isystem compat_include \
+               -include source/ps4_compat.h
 CFLAGS      := $(COMMON)
 CXXFLAGS    := -nostdinc++ -isystem $(TOOLCHAIN)/include/c++/v1 $(COMMON) -std=c++17 -fexceptions -fcxx-exceptions \
                -I$(LLAMA_SRC)/include -I$(LLAMA_SRC)/ggml/include

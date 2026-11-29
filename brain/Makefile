@@ -1,9 +1,9 @@
-# Ola Brain Test: a mini app (CATEGORY gde) that runs llama.cpp on the PS4 CPU.
+# Ola Vision Test (brain test 1.1): a mini app (CATEGORY gde) that runs llama.cpp + mtmd on the PS4 CPU.
 # Needs OO_PS4_TOOLCHAIN, LLAMA_SRC (llama.cpp source) and LLAMA_BUILD (its static libs, built
 # with cmake/openorbis.cmake). See .github/workflows/brain.yml.
 
-TITLE       := Ola Brain Test
-VERSION     := 1.00
+TITLE       := Ola Vision Test
+VERSION     := 1.10
 TITLE_ID    := OLAL00003
 CONTENT_ID  := IV0000-OLAL00003_00-OLABRAINTEST0000
 
@@ -24,9 +24,10 @@ COMMON      := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -c -O2 -Wa
                -include source/ps4_compat.h
 CFLAGS      := $(COMMON)
 CXXFLAGS    := -nostdinc++ -isystem $(TOOLCHAIN)/include/c++/v1 $(COMMON) -std=c++17 -fexceptions -fcxx-exceptions \
-               -I$(LLAMA_SRC)/include -I$(LLAMA_SRC)/ggml/include
+               -I$(LLAMA_SRC)/include -I$(LLAMA_SRC)/ggml/include -I$(LLAMA_SRC)/tools/mtmd
 
-LLAMA_LIBS  := $(shell find $(LLAMA_BUILD) -name 'libllama.a' | head -1) \
+LLAMA_LIBS  := $(shell find $(LLAMA_BUILD) -name 'libmtmd.a' | head -1) \
+               $(shell find $(LLAMA_BUILD) -name 'libllama.a' | head -1) \
                $(shell find $(LLAMA_BUILD) -name 'libggml.a' | head -1) \
                $(shell find $(LLAMA_BUILD) -name 'libggml-cpu.a' | head -1) \
                $(shell find $(LLAMA_BUILD) -name 'libggml-base.a' | head -1)

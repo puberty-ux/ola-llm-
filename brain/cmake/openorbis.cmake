@@ -21,7 +21,7 @@ set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
 
 # Jaguar: SSE4.2, AVX, F16C. No AVX2, no FMA (same as PS4LM's working build).
 # -nostdlibinc keeps clang's own intrinsic headers (immintrin.h) but drops the host's libc headers.
-set(PS4_COMMON "-fPIC -funwind-tables -march=btver2 -mtune=btver2 -nostdlibinc -isystem ${OO}/include -D__PS4__=1 -D__ORBIS__=1 -D_BSD_SOURCE -D_DEFAULT_SOURCE -D_GNU_SOURCE -isystem ${CMAKE_CURRENT_LIST_DIR}/../compat_include -include ${CMAKE_CURRENT_LIST_DIR}/../source/ps4_compat.h")
+set(PS4_COMMON "-fPIC -funwind-tables -march=btver2 -mtune=btver2 -nostdlibinc -isystem ${OO}/include -D__PS4__=1 -D__ORBIS__=1 -D_BSD_SOURCE -D_DEFAULT_SOURCE -D_GNU_SOURCE -DMA_NO_DEVICE_IO -DMA_NO_RUNTIME_LINKING -isystem ${CMAKE_CURRENT_LIST_DIR}/../compat_include -include ${CMAKE_CURRENT_LIST_DIR}/../source/ps4_compat.h")
 set(CMAKE_C_FLAGS_INIT   "${PS4_COMMON}")
 set(CMAKE_CXX_FLAGS_INIT "-nostdinc++ -isystem ${OO}/include/c++/v1 ${PS4_COMMON} -fexceptions -fcxx-exceptions")
 

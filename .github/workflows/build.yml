@@ -9,6 +9,7 @@ on:
     paths:
       - "mem_probe/**"
       - "installer/**"
+      - "minitest/**"
       - ".github/workflows/build.yml"
   workflow_dispatch:
 
@@ -88,6 +89,18 @@ jobs:
           cp installer/*.pkg out/OlaLLM-Installer.pkg
           ls -la out
 
+      - name: Build mini app test PKG
+        run: |
+          mkdir -p minitest/sce_module minitest/sce_sys/about
+          cp installer/sce_module/* minitest/sce_module/ 2>/dev/null || true
+          cp installer/sce_sys/about/* minitest/sce_sys/about/ 2>/dev/null || true
+          make -C minitest pkg.gp4
+          docker run --rm -e DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 \
+            -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE/minitest" ubuntu:20.04 \
+            bash -c "apt-get update -qq && apt-get install -y -qq libssl1.1 >/dev/null && $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core pkg_build pkg.gp4 ."
+          cp minitest/*.pkg out/OlaMiniTest.pkg
+          ls -la out
+
       - name: Keep build as artifact
         uses: actions/upload-artifact@v4
         with:
@@ -99,6 +112,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release delete mem_probe -y --cleanup-tag || true
-          gh release create mem_probe out/OlaLLM-Installer.pkg out/mem_probe.prx out/plugins.ini mem_probe.zip \
+          gh release create mem_probe out/OlaLLM-Installer.pkg out/OlaMiniTest.pkg out/mem_probe.prx out/plugins.ini mem_probe.zip \
             --target "$GITHUB_SHA" -t "mem_probe (latest build)" \
-            -n "Easiest: put OlaLLM-Installer.pkg on a USB drive, install it with GoldHEN's Package Installer and open it. It installs the mem_probe plugin and later copies your results back to the USB. Manual option: copy mem_probe.prx to /data/GoldHEN/plugins/ and add plugins.ini's two lines to /data/GoldHEN/plugins.ini. Built from ${GITHUB_SHA::8}."
+            -n "Easiest: put OlaLLM-Installer.pkg on a USB drive, install it with GoldHEN's Package Installer and open it. It installs the mem_probe plugin and later copies your results back to the USB. Manual option: copy mem_probe.prx to /data/GoldHEN/plugins/ and add plugins.ini's two lines to /data/GoldHEN/plugins.ini. OlaMiniTest.pkg is a mini app that measures how much memory and CPU an app gets while a game is paused behind it. Built from ${GITHUB_SHA::8}."

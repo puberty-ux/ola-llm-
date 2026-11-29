@@ -68,7 +68,7 @@ jobs:
             -DLLAMA_OPENSSL=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_COMMON=OFF -DLLAMA_BUILD_TESTS=OFF \
             -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TOOLS=OFF -DLLAMA_BUILD_SERVER=OFF \
             -DLLAMA_BUILD_MTMD=ON -DMTMD_VIDEO=OFF
-          cmake --build "$LLAMA_BUILD" --target llama ggml ggml-base ggml-cpu mtmd -j4 -- -k 0 2>&1 | tail -150
+          cmake --build "$LLAMA_BUILD" --target llama ggml ggml-base ggml-cpu mtmd vendor-hash -j4 -- -k 0 2>&1 | tail -150
           find "$LLAMA_BUILD" -name '*.a' -exec ls -la {} \;
 
       - name: Build the app

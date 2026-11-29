@@ -30,7 +30,8 @@ LLAMA_LIBS  := $(shell find $(LLAMA_BUILD) -name 'libmtmd.a' | head -1) \
                $(shell find $(LLAMA_BUILD) -name 'libllama.a' | head -1) \
                $(shell find $(LLAMA_BUILD) -name 'libggml.a' | head -1) \
                $(shell find $(LLAMA_BUILD) -name 'libggml-cpu.a' | head -1) \
-               $(shell find $(LLAMA_BUILD) -name 'libggml-base.a' | head -1)
+               $(shell find $(LLAMA_BUILD) -name 'libggml-base.a' | head -1) \
+               $(shell find $(LLAMA_BUILD) -name 'libvendor-hash.a' | head -1)
 
 LIBS        := -lc -lkernel -lc++ -lSceSystemService
 LDFLAGS     := -m elf_x86_64 -pie --script $(TOOLCHAIN)/link.x --eh-frame-hdr -L$(TOOLCHAIN)/lib

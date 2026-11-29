@@ -1,0 +1,97 @@
+name: Build Ola Brain Test
+
+# Cross-compiles llama.cpp (b11608, the version PS4LM runs on a PS4) with the OpenOrbis toolchain
+# and links it into a mini app PKG. Published on the "brain" release.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "brain/**"
+      - ".github/workflows/brain.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: brain-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  LLAMA_COMMIT: 04f7226a2c12c7f382c545a6db5a034266aa53cb   # llama.cpp b11608
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout this repo
+        uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm cmake ninja-build
+          echo "OO_PS4_TOOLCHAIN=$GITHUB_WORKSPACE/OpenOrbis/PS4Toolchain" >> $GITHUB_ENV
+          echo "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1" >> $GITHUB_ENV
+          echo "LLAMA_SRC=$GITHUB_WORKSPACE/llama.cpp" >> $GITHUB_ENV
+          echo "LLAMA_BUILD=$GITHUB_WORKSPACE/llama-build" >> $GITHUB_ENV
+          clang --version
+
+      - name: Download OpenOrbis toolchain
+        run: |
+          curl -sL https://github.com/illusion0001/OpenOrbis-PS4-Toolchain/releases/latest/download/toolchain.tar.gz | tar xz -C ./
+          chmod +x "$OO_PS4_TOOLCHAIN"/bin/linux/* || true
+          echo "== lib"; ls "$OO_PS4_TOOLCHAIN/lib" | tr '\n' ' ' | head -c 6000; echo
+          echo "== include"; ls "$OO_PS4_TOOLCHAIN/include" | tr '\n' ' '; echo
+          ls "$OO_PS4_TOOLCHAIN/include/c++/v1" | head -5
+
+      - name: Get llama.cpp b11608
+        run: |
+          git init -q llama.cpp
+          git -C llama.cpp fetch -q --depth 1 https://github.com/ggml-org/llama.cpp "$LLAMA_COMMIT"
+          git -C llama.cpp checkout -q FETCH_HEAD
+          # Route ggml's big buffers through brain/source/dmem_arena.c (fast direct memory).
+          sed -i 's/^void \* ggml_aligned_malloc(size_t size) {/void * ggml_aligned_malloc_sys(size_t size) {/' llama.cpp/ggml/src/ggml.c
+          sed -i 's/^void ggml_aligned_free(void \* ptr, size_t size) {/void ggml_aligned_free_sys(void * ptr, size_t size) {/' llama.cpp/ggml/src/ggml.c
+          grep -c "ggml_aligned_malloc_sys(size_t size) {\|ggml_aligned_free_sys(void \* ptr, size_t size) {" llama.cpp/ggml/src/ggml.c | grep -q 2
+
+      - name: Build llama.cpp static libraries
+        run: |
+          cmake -S llama.cpp -B "$LLAMA_BUILD" -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$GITHUB_WORKSPACE/brain/cmake/openorbis.cmake" \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+            -DGGML_NATIVE=OFF -DGGML_BACKEND_DL=OFF -DGGML_CPU_ALL_VARIANTS=OFF \
+            -DGGML_SSE42=ON -DGGML_AVX=ON -DGGML_F16C=ON -DGGML_AVX2=OFF -DGGML_FMA=OFF \
+            -DGGML_BMI2=OFF -DGGML_AVX512=OFF -DGGML_OPENMP=OFF -DGGML_METAL=OFF -DGGML_BLAS=OFF \
+            -DGGML_LLAMAFILE=OFF -DGGML_CCACHE=OFF \
+            -DLLAMA_OPENSSL=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_COMMON=OFF -DLLAMA_BUILD_TESTS=OFF \
+            -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TOOLS=OFF -DLLAMA_BUILD_SERVER=OFF
+          cmake --build "$LLAMA_BUILD" --target llama ggml ggml-base ggml-cpu -j4 -- -k 0 2>&1 | tail -150
+          find "$LLAMA_BUILD" -name '*.a' -exec ls -la {} \;
+
+      - name: Build the app
+        run: |
+          mkdir -p brain/sce_module brain/sce_sys/about
+          LIBC=$(find "$OO_PS4_TOOLCHAIN" -name libc.prx | head -1)
+          FIOS=$(find "$OO_PS4_TOOLCHAIN" -name libSceFios2.prx | head -1)
+          RIGHT=$(find "$OO_PS4_TOOLCHAIN" -name right.sprx | head -1)
+          if [ -n "$LIBC" ]; then cp "$LIBC" brain/sce_module/; fi
+          if [ -n "$FIOS" ]; then cp "$FIOS" brain/sce_module/; fi
+          if [ -n "$RIGHT" ]; then cp "$RIGHT" brain/sce_sys/about/; fi
+          make -C brain pkg.gp4 2>&1 | grep -v "^\s*$" | tail -120
+
+      - name: Package
+        run: |
+          docker run --rm -e DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 \
+            -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE/brain" ubuntu:20.04 \
+            bash -c "apt-get update -qq && apt-get install -y -qq libssl1.1 >/dev/null && $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core pkg_build pkg.gp4 ."
+          mkdir -p out && cp brain/*.pkg out/OlaBrainTest.pkg && ls -la out
+
+      - name: Publish on Releases page
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete brain -y --cleanup-tag || true
+          gh release create brain out/OlaBrainTest.pkg --target "$GITHUB_SHA" -t "Ola Brain Test (latest build)" \
+            -n "Runs a small AI model inside a PS4 mini app and measures its speed. Put a .gguf model in /data/ola/models first. Built from ${GITHUB_SHA::8}."

@@ -210,6 +210,8 @@ static std::string ps4_notes(const std::string &question)
 static const char *STYLE =
     " Write plain sentences: no Markdown, no ** or # symbols; for steps use short lines starting with '-'."
     " Only state facts you are sure about. If you are not sure, say so instead of guessing."
+    " The player is on a PS4 with a DualShock 4 controller (no mouse or keyboard): name controller buttons like"
+    " X, Circle, Square, Triangle, L1, R1, L2, R2, OPTIONS and the touchpad."
     " Don't help with pirating games.";
 
 // ---- prompt -------------------------------------------------------------------------------------------

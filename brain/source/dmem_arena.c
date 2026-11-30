@@ -8,8 +8,9 @@
  * How: ggml.c's ggml_aligned_malloc/ggml_aligned_free are renamed at build time to
  * ggml_aligned_malloc_sys/_free_sys (see the build workflow). These replacements hand out
  * big blocks from one direct-memory arena and fall back to the original for small ones or
- * when the arena is full. The arena is a simple bump allocator: frees inside it are ignored
- * unless it is the most recent block, which is fine for a load-once, run, exit app. */
+ * when the arena is full. Inside the arena, blocks are kept in a small sorted table and a new
+ * block takes the first gap that fits, so memory freed by llama.cpp (for example when it grows
+ * its work buffer for the screenshot step) is reused instead of lost. */
 
 #include <stddef.h>
 #include <stdint.h>
@@ -24,7 +25,10 @@ void ggml_aligned_free_sys(void *ptr, size_t size);
 #define ARENA_ALIGN     64ull
 
 static uint8_t *g_base = NULL;
-static uint64_t g_size = 0, g_used = 0, g_last_off = 0, g_last_size = 0;
+static uint64_t g_size = 0, g_used = 0;
+#define ARENA_MAX_BLOCKS 256
+static struct { uint64_t off, size; } g_blk[ARENA_MAX_BLOCKS];   /* sorted by off */
+static int g_nblk = 0;
 static off_t    g_phys = 0;
 static uint64_t g_fallback_bytes = 0, g_arena_blocks = 0;
 
@@ -63,7 +67,7 @@ void ola_arena_release(void)
     if (!g_base) return;
     sceKernelMunmap(g_base, g_size);
     sceKernelReleaseDirectMemory(g_phys, g_size);
-    g_base = NULL; g_size = g_used = 0;
+    g_base = NULL; g_size = g_used = 0; g_nblk = 0;
 }
 
 /* Last resort when posix_memalign fails (seen in shadPS4 for big blocks): plain malloc, aligned by
@@ -92,16 +96,44 @@ static int manual_free(void *ptr)
     return 0;
 }
 
+/* first gap that fits; returns the offset or UINT64_MAX */
+static uint64_t arena_take(uint64_t size)
+{
+    if (g_nblk >= ARENA_MAX_BLOCKS) return UINT64_MAX;
+    uint64_t prev_end = 0;
+    for (int i = 0; i <= g_nblk; i++) {
+        uint64_t start = (prev_end + ARENA_ALIGN - 1) & ~(ARENA_ALIGN - 1);
+        uint64_t limit = (i < g_nblk) ? g_blk[i].off : g_size;
+        if (start + size <= limit) {
+            memmove(&g_blk[i + 1], &g_blk[i], (size_t)(g_nblk - i) * sizeof(g_blk[0]));
+            g_blk[i].off = start; g_blk[i].size = size;
+            g_nblk++;
+            g_used += size;
+            g_arena_blocks++;
+            return start;
+        }
+        if (i < g_nblk) prev_end = g_blk[i].off + g_blk[i].size;
+    }
+    return UINT64_MAX;
+}
+
+static void arena_give(uint64_t off)
+{
+    for (int i = 0; i < g_nblk; i++) {
+        if (g_blk[i].off != off) continue;
+        g_used -= g_blk[i].size;
+        memmove(&g_blk[i], &g_blk[i + 1], (size_t)(g_nblk - i - 1) * sizeof(g_blk[0]));
+        g_nblk--;
+        if (g_arena_blocks) g_arena_blocks--;
+        return;
+    }
+}
+
 void *ggml_aligned_malloc(size_t size)
 {
     if (g_base && size >= ARENA_MIN_BLOCK) {
-        uint64_t off = (g_used + ARENA_ALIGN - 1) & ~(ARENA_ALIGN - 1);
-        if (off + size <= g_size) {
-            g_last_off = off; g_last_size = size;
-            g_used = off + size;
-            g_arena_blocks++;
-            return g_base + off;
-        }
+        uint64_t off = arena_take(size);
+        if (off != UINT64_MAX) return g_base + off;
     }
     void *p = ggml_aligned_malloc_sys(size);
     if (!p) p = manual_alloc(size);
@@ -113,8 +145,7 @@ void ggml_aligned_free(void *ptr, size_t size)
 {
     if (!ptr) return;
     if (g_base && (uint8_t *)ptr >= g_base && (uint8_t *)ptr < g_base + g_size) {
-        uint64_t off = (uint64_t)((uint8_t *)ptr - g_base);
-        if (off == g_last_off && off + g_last_size == g_used) { g_used = off; g_last_size = 0; }  /* undo the latest block */
+        arena_give((uint64_t)((uint8_t *)ptr - g_base));
         return;
     }
     if (g_fallback_bytes >= size) g_fallback_bytes -= size;

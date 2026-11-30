@@ -111,11 +111,13 @@ static void send(const std::string &question)
             um.has_img = true;
             std::string g = game_name(s.title_id);
             long ago = (long)(time(nullptr) - s.mtime);
-            char when[64];
-            if (ago < 120) snprintf(when, sizeof(when), "just now");
-            else if (ago < 7200) snprintf(when, sizeof(when), "%ld min ago", ago / 60);
-            else snprintf(when, sizeof(when), "%ld h ago", ago / 3600);
-            um.note = (g.empty() ? std::string("Screenshot") : g + " screenshot") + " · " + when;
+            char when[64] = "";
+            if (s.mtime <= 0 || ago < 0 || ago > 365L * 86400) when[0] = 0;   // clock or file time unknown
+            else if (ago < 120) snprintf(when, sizeof(when), " · just now");
+            else if (ago < 7200) snprintf(when, sizeof(when), " · %ld min ago", ago / 60);
+            else if (ago < 172800) snprintf(when, sizeof(when), " · %ld h ago", ago / 3600);
+            else snprintf(when, sizeof(when), " · %ld days ago", ago / 86400);
+            um.note = (g.empty() ? std::string("Screenshot") : g + " screenshot") + when;
         } else {
             show_toast("No screenshot yet — press SHARE in your game first");
         }

@@ -72,7 +72,7 @@ sce_sys/param.sfo: Makefile
 	$(PKGTOOL) sfo_setentry $@ VERSION --type Utf8 --maxsize 8 --value '$(VERSION)'
 
 pkg.gp4: eboot.bin sce_sys/param.sfo sce_sys/icon0.png $(ASSETS) $(ABOUT) $(LIBMODULES)
-	$(TOOLCHAIN)/bin/$(CDIR)/create-gp4 -out $@ --content-id=$(CONTENT_ID) --files "$^"
+	python3 ../tools/make_gp4.py $@ $(CONTENT_ID) $^
 
 $(CONTENT_ID).pkg: pkg.gp4
 	$(PKGTOOL) pkg_build $< .

@@ -312,10 +312,52 @@ static int ola_download(int i, long long* done_all, long long total_all, char* w
     return 0;
 }
 
+// Self-test (when /data/ola/selftest.txt exists; used by the emulator test in CI): runs the tools that only read,
+// through the same parser the model's calls go through, and writes what they return to /data/ola/selftest_result.txt.
+static void ola_exec(const ApiToolCall* c, Sb* r);
+static void ola_describe(const ApiToolCall* c, char* out, size_t cap);
+static const char* ola_system_prompt(void);
+static void ola_selftest(void) {
+    static const char* calls[] = {
+        "<tool_call>\n<function=get_system_info>\n</function>\n</tool_call>",
+        "<tool_call>\n<function=list_installed_games>\n</function>\n</tool_call>",
+        "<tool_call>\n<function=list_folder>\n<parameter=path>\n/data\n</parameter>\n</function>\n</tool_call>",
+        "<tool_call>\n<function=goldhen_plugins>\n</function>\n</tool_call>",
+        "<tool_call>\n<function=web_search>\n<parameter=query>\nGoldHEN PS4 homebrew enabler\n</parameter>\n</function>\n</tool_call>",
+        "<tool_call>\n<function=read_web_page>\n<parameter=url>\nhttps://en.wikipedia.org/wiki/PlayStation_4\n</parameter>\n</function>\n</tool_call>",
+        "<tool_call>\n{\"name\": \"list_folder\", \"arguments\": {\"path\": \"/app0/assets\"}}\n</tool_call>",
+    };
+    FILE* out = fopen(OLA_DIR "/selftest_result.txt", "w");
+    if (!out) return;
+    for (size_t i = 0; i < sizeof(calls) / sizeof(calls[0]); i++) {
+        ApiToolCall c[2];
+        memset(c, 0, sizeof(c));
+        int n = api_parse_tool_calls(NULL, NULL, calls[i], strlen(calls[i]), NULL, c, 1);
+        double t0 = now();
+        fprintf(out, "=== call %d: %s (%d parsed) args %.*s\n", (int)i, n > 0 ? c[0].name : "?", n,
+                n > 0 ? (int)c[0].arguments.n : 0, n > 0 && c[0].arguments.p ? c[0].arguments.p : "");
+        if (n > 0) {
+            char what[300];
+            ola_describe(&c[0], what, sizeof(what));
+            Sb r;
+            sb_init(&r);
+            ola_exec(&c[0], &r);
+            fprintf(out, "described: %s\n%.*s\n(%.1f s)\n\n", what, (int)r.n, r.p ? r.p : "", now() - t0);
+            sb_free(&r);
+        }
+        fflush(out);
+        api_free_tool_calls(c, n > 0 ? n : 0);
+    }
+    fprintf(out, "=== system prompt: %d bytes\n", (int)strlen(ola_system_prompt()));
+    fclose(out);
+    say("ola: self-test written");
+}
+
 // Before the model loads: parts joined, missing files offered for download. Returns when the main model is there
 // (or the user chose to go on without the voice files); exits the app if the user prefers to copy files first.
 static void ola_models_prepare(void) {
     ola_mkdirs(OLA_MODELS);
+    if (ola_fsize(OLA_DIR "/selftest.txt") >= 0) ola_selftest();
     for (int i = 0; i < OLA_N_MODELS; i++)
         if (!ola_model_present(i)) ola_join_parts(i);
     for (;;) {

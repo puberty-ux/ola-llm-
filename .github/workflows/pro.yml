@@ -111,3 +111,46 @@ jobs:
 
       - name: Rebuild Ola with this Ola Pro inside
         run: gh workflow run brain.yml --ref main
+
+      # ---- emulator smoke test: Ola Pro in shadPS4 without the 5 GB model. It runs the tool self-test (system info,
+      # files, web search, reading a page) and then shows the "Get the AI files" page. ----
+      - name: Emulator test (shadPS4)
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          set -x
+          sudo apt-get install -y -qq mesa-vulkan-drivers libvulkan1 xvfb imagemagick libfuse2 >/dev/null
+          G=$GITHUB_WORKSPACE/garlic/build/chat/pkg
+          mkdir -p emu
+          gh release download -R shadps4-emu/shadPS4 --pattern '*inux*' -D emu/dl
+          cd emu/dl && for z in *.zip; do [ -f "$z" ] && unzip -o -q "$z"; done; cd ../..
+          APP=$(find emu/dl -iname '*.AppImage' | head -1)
+          chmod +x "$APP"
+          (cd emu && "../$APP" --appimage-extract >/dev/null)
+          EMU=$GITHUB_WORKSPACE/emu/squashfs-root/AppRun
+          export VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
+          mkdir -p ~/.local/share ~/.config
+          for u in 1000 1001 1002 1003 1004; do mkdir -p ~/.local/share/shadPS4/home/$u/{savedata,trophy,inputs}; done
+          mkdir -p ~/.local/share/shadPS4/data/ola && echo 1 > ~/.local/share/shadPS4/data/ola/selftest.txt
+          Xvfb :99 -screen 0 1920x1080x24 >/dev/null 2>&1 &
+          export DISPLAY=:99
+          sleep 2
+          "$EMU" -g "$G/eboot.bin" > emu/run.log 2>&1 &
+          EMU_PID=$!
+          done_at=0
+          for i in $(seq 1 45); do
+            sleep 20
+            import -window root emu/shot_$(printf %02d $i).png
+            if ! kill -0 $EMU_PID 2>/dev/null; then echo "emulator exited after $((i * 20)) s"; break; fi
+            if [ $done_at -eq 0 ] && find ~/.local/share/shadPS4 -name selftest_result.txt | xargs -r grep -q "system prompt"; then done_at=$i; fi
+            if [ $done_at -gt 0 ] && [ $i -ge $((done_at + 3)) ]; then echo "self-test done"; break; fi
+          done
+          kill $EMU_PID 2>/dev/null || true
+          sleep 3
+          find ~/.local/share/shadPS4 \( -name 'selftest_result.txt' -o -name 'ola_pro_log.txt' -o -name 'shad_log.txt' \) | while read f; do cp "$f" emu/; done
+          tail -c 2000 emu/run.log || true
+          cd emu
+          gh release delete pro-emu -y --cleanup-tag || true
+          shopt -s nullglob
+          gh release create pro-emu shot_*.png *.txt run.log --target "$GITHUB_SHA" -t "Ola Pro emulator test (shadPS4)" \
+            -n "Ola Pro started in shadPS4 without the model: tool self-test results and screenshots. Built from ${GITHUB_SHA::8}."

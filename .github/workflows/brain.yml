@@ -8,6 +8,7 @@ on:
     branches: [main]
     paths:
       - "brain/**"
+      - "ola/**"
       - ".github/workflows/brain.yml"
   workflow_dispatch:
 
@@ -96,3 +97,25 @@ jobs:
           gh release delete brain -y --cleanup-tag || true
           gh release create brain out/OlaVisionTest.pkg --target "$GITHUB_SHA" -t "Ola Vision Test (latest build)" \
             -n "Runs a small vision AI inside a PS4 mini app on your newest Share screenshot and measures its speed. Put the model and its mmproj .gguf in /data/ola/models first. Built from ${GITHUB_SHA::8}."
+
+      - name: Build Ola
+        run: |
+          mkdir -p ola/sce_module ola/sce_sys/about
+          cp brain/sce_module/* ola/sce_module/ 2>/dev/null || true
+          cp brain/sce_sys/about/* ola/sce_sys/about/ 2>/dev/null || true
+          make -C ola pkg.gp4 2>&1 | grep -v "^\s*$" | tail -120
+
+      - name: Package Ola
+        run: |
+          docker run --rm -e DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 \
+            -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE/ola" ubuntu:20.04 \
+            bash -c "apt-get update -qq && apt-get install -y -qq libssl1.1 >/dev/null && $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core pkg_build pkg.gp4 ."
+          cp ola/*.pkg out/Ola.pkg && ls -la out
+
+      - name: Publish Ola
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete ola -y --cleanup-tag || true
+          gh release create ola out/Ola.pkg --target "$GITHUB_SHA" -t "Ola (latest build)" \
+            -n "Ola, the AI assistant that opens over your paused game. Put the model and its mmproj .gguf in /data/ola/models first. Built from ${GITHUB_SHA::8}."

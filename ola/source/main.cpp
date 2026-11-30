@@ -1,0 +1,543 @@
+// Ola: an AI assistant that opens over your paused PS4 game.
+//
+//   Game Help  look at your newest Share screenshot and tell you what to do
+//   Chat       ask anything about your PS4, games or homebrew
+//   PS4        what's coming next (internet research, PS4 controls, voice, Ola Pro 9B)
+//
+// Controls: L1/R1 switch tabs, X type, Triangle quick questions, Square ask about your screenshot,
+// Up/Down scroll, Circle stop/close, hold Circle 2 s to quit. PS button returns to your game and
+// Ola stays loaded in the background, ready for the next question.
+
+#include <cstdio>
+#include <cstring>
+#include <ctime>
+#include <string>
+#include <vector>
+#include <sys/stat.h>
+#include <orbis/libkernel.h>
+#include <orbis/Pad.h>
+#include <orbis/UserService.h>
+
+#include "gfx.h"
+#include "ai.h"
+
+extern "C" {
+int sceSystemServiceLoadExec(const char *path, const char *args[]);
+long ola_syscall(long num, ...);
+}
+
+__asm__(
+    ".intel_syntax noprefix\n"
+    ".global ola_syscall\n"
+    "ola_syscall:\n"
+    "  mov rax, 0\n"
+    "  mov r10, rcx\n"
+    "  syscall\n"
+    "  jb 1f\n"
+    "  ret\n"
+    "1:\n"
+    "  mov rax, -1\n"
+    "  ret\n"
+    ".att_syntax prefix\n");
+
+static Gfx G;
+
+// ---- theme -------------------------------------------------------------------------------------------
+static const Color C_TEXT = rgba(0xF2F4FF), C_MUTED = rgba(0x9AA3C7), C_FAINT = rgba(0x6B7399);
+static const Color C_CARD = rgba(0x1B2040, 235), C_CARD_EDGE = rgba(0x343B66), C_ACCENT1 = rgba(0x7C5CFF), C_ACCENT2 = rgba(0x3FA9FF);
+static const Color C_GOOD = rgba(0x3FE0A0), C_WARN = rgba(0xFFC24A), C_BAD = rgba(0xFF6F6F);
+static const int FONT = 32, SMALL = 26;
+
+// ---- state ----------------------------------------------------------------------------------------------
+struct Msg {
+    bool user;
+    std::string text;
+    bool has_img = false, img_ready = false;
+    std::vector<uint8_t> img;
+    int iw = 0, ih = 0;
+    bool streaming = false;
+    std::string note;           // small label under the bubble, e.g. "Marvel's Spider-Man screenshot"
+};
+
+enum Tab { TAB_GAME = 0, TAB_CHAT = 1, TAB_PS4 = 2 };
+static const char *TAB_NAMES[3] = { "Game Help", "Chat", "PS4" };
+static std::vector<Msg> msgs[3];
+static int scroll_px[3] = { 0, 0, 0 };
+static int tab = TAB_GAME;
+static int stream_tab = -1;
+
+static bool kb_open = false, kb_shift = false;
+static int kb_row = 1, kb_col = 0;
+static std::string input;
+static const char *KB_ROWS[4] = { "1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm,.?" };
+static const char *KB_SPECIAL[4] = { "Shift", "Space", "Delete", "Send" };
+
+static bool quick_open = false;
+static int quick_sel = 0;
+static const std::vector<std::string> QUICK_GAME = {
+    "What should I do next?", "Where should I go?", "How do I beat this enemy?", "What is this item or menu?", "Explain this mission",
+};
+static const std::vector<std::string> QUICK_CHAT = {
+    "What are GoldHEN plugins?", "How do I free up storage space?", "How do I keep my PS4 from updating?",
+    "What's the difference between rest mode and turning off?", "Recommend a game like Spider-Man",
+};
+
+static std::string toast;
+static uint64_t toast_until = 0;
+static uint64_t now_us() { return sceKernelGetProcessTime(); }
+static void show_toast(const std::string &s) { toast = s; toast_until = now_us() + 3500000; }
+
+// ---- sending ------------------------------------------------------------------------------------------
+static void send(const std::string &question)
+{
+    if (question.empty()) return;
+    if (tab == TAB_PS4) { show_toast("PS4 controls are coming in a later update"); return; }
+    if (!g_ai.ready()) { show_toast("Ola is still loading — one moment"); return; }
+    if (g_ai.busy()) { show_toast("Ola is still answering — press Circle to stop"); return; }
+
+    Request r;
+    r.mode = tab == TAB_GAME ? Mode::Game : Mode::Chat;
+    r.question = question;
+    for (auto &m : msgs[tab]) if (!m.streaming && !m.text.empty()) r.history.push_back({ m.user, m.text });
+
+    Msg um;
+    um.user = true;
+    um.text = question;
+    if (tab == TAB_GAME && g_ai.has_vision()) {
+        Screenshot s = find_newest_screenshot();
+        if (!s.path.empty()) {
+            r.image_path = s.path;
+            r.title_id = s.title_id;
+            um.has_img = true;
+            std::string g = game_name(s.title_id);
+            long ago = (long)(time(nullptr) - s.mtime);
+            char when[64];
+            if (ago < 120) snprintf(when, sizeof(when), "just now");
+            else if (ago < 7200) snprintf(when, sizeof(when), "%ld min ago", ago / 60);
+            else snprintf(when, sizeof(when), "%ld h ago", ago / 3600);
+            um.note = (g.empty() ? std::string("Screenshot") : g + " screenshot") + " · " + when;
+        } else {
+            show_toast("No screenshot yet — press SHARE in your game first");
+        }
+    }
+    if (!g_ai.submit(r)) { show_toast("Ola couldn't start — try again"); return; }
+    msgs[tab].push_back(um);
+    Msg am;
+    am.user = false;
+    am.streaming = true;
+    msgs[tab].push_back(am);
+    stream_tab = tab;
+    scroll_px[tab] = 0;
+}
+
+// ---- layout ---------------------------------------------------------------------------------------------
+static const int CHAT_X = 220, CHAT_W = 1480, CHAT_TOP = 200, CHAT_BOT = 880;
+static const int BUBBLE_MAX = 1040, PAD = 28;
+
+struct Laid { std::vector<std::string> lines; int w, h; };
+
+static Laid lay(const Msg &m)
+{
+    Laid L;
+    std::string t = m.text;
+    if (!m.user && t.empty()) t = " ";
+    L.lines = G.wrap(t, FONT, BUBBLE_MAX - 2 * PAD);
+    int tw = 0;
+    for (auto &l : L.lines) tw = std::max(tw, G.text_width(l, FONT));
+    L.w = std::max(tw + 2 * PAD, m.has_img ? 480 + 2 * PAD : 0);
+    if (!m.user && m.streaming && m.text.empty()) L.w = 300;
+    L.h = (int)L.lines.size() * G.line_height(FONT) + 2 * PAD - 8;
+    if (m.has_img) L.h += 270 + 20;
+    if (!m.note.empty()) L.h += 40;
+    return L;
+}
+
+static void draw_thinking(int x, int y)
+{
+    uint64_t t = now_us() / 1000;
+    for (int i = 0; i < 3; i++) {
+        int phase = (int)((t / 180 + 3 - i) % 3);
+        G.circle(x + i * 34, y, 9, phase == 0 ? C_TEXT : C_FAINT);
+    }
+}
+
+static void draw_bubble(const Msg &m, const Laid &L, int y)
+{
+    int x = m.user ? CHAT_X + CHAT_W - L.w : CHAT_X + 76;
+    int h = L.h - (m.note.empty() ? 0 : 40);
+    if (m.user) G.round_rect_grad(x, y, L.w, h, 30, C_ACCENT1, C_ACCENT2);
+    else {
+        // Ola's avatar
+        G.round_rect_grad(CHAT_X, y, 56, 56, 28, C_ACCENT1, C_ACCENT2);
+        G.text(CHAT_X + 15, y + 6, "O", 34, C_TEXT, true);
+        G.round_rect(x, y, L.w, h, 30, C_CARD);
+        G.round_outline(x, y, L.w, h, 30, 2, C_CARD_EDGE);
+    }
+    int ty = y + PAD - 6;
+    if (m.has_img) {
+        if (m.img_ready) G.image_rgb(x + PAD, y + PAD, 480, 270, m.img.data(), m.iw, m.ih);
+        else {
+            G.round_rect(x + PAD, y + PAD, 480, 270, 16, rgba(0xFFFFFF, 30));
+            G.text(x + PAD + 150, y + PAD + 115, "Screenshot", SMALL, rgba(0xFFFFFF, 200));
+        }
+        ty += 270 + 20;
+    }
+    if (!m.user && m.streaming && m.text.empty()) draw_thinking(x + PAD + 20, ty + 22);
+    else for (auto &l : L.lines) { G.text(x + PAD, ty, l, FONT, C_TEXT); ty += G.line_height(FONT); }
+    if (!m.note.empty()) {
+        int nw = G.text_width(m.note, 22);
+        G.text(m.user ? x + L.w - nw - 8 : x + 8, y + h + 8, m.note, 22, C_MUTED);
+    }
+}
+
+static void draw_empty(int t)
+{
+    int x = 460, y = 300, w = 1000, h = 420;
+    G.round_rect(x, y, w, h, 36, C_CARD);
+    G.round_outline(x, y, w, h, 36, 2, C_CARD_EDGE);
+    G.round_rect_grad(x + 440, y + 40, 120, 120, 60, C_ACCENT1, C_ACCENT2);
+    G.text(x + 476, y + 60, "O", 70, C_TEXT, true);
+    std::string title, body;
+    if (t == TAB_GAME) {
+        title = "Stuck in a game?";
+        body = "Press SHARE in your game to take a screenshot, then press the PS button and open Ola. "
+               "Press Square and I'll look at your screen and tell you what to do.";
+    } else if (t == TAB_CHAT) {
+        title = "Ask me anything";
+        body = "Questions about your PS4, games, GoldHEN or homebrew. Press X to type, or Triangle for ideas.";
+    }
+    int tw = G.text_width(title, 44);
+    G.text(x + (w - tw) / 2, y + 190, title, 44, C_TEXT, true);
+    int yy = y + 265;
+    for (auto &l : G.wrap(body, 30, w - 120)) {
+        int lw = G.text_width(l, 30);
+        G.text(x + (w - lw) / 2, yy, l, 30, C_MUTED);
+        yy += G.line_height(30);
+    }
+}
+
+static void draw_ps4_tab()
+{
+    int x = 300, y = 210, w = 1320;
+    G.text(x, y, "Coming next to Ola", 44, C_TEXT, true);
+    G.text(x, y + 64, "These are being built. Ola will always ask you before changing anything.", 28, C_MUTED);
+    struct Item { const char *title, *desc; Color dot; };
+    Item items[] = {
+        { "Voice", "Talk to Ola with your headset mic and hear the answer.", C_ACCENT2 },
+        { "Internet research", "Ola looks things up online and sums them up for you.", C_ACCENT1 },
+        { "PS4 controls", "System info, open/close games, GoldHEN plugins, fan and power settings.", C_GOOD },
+        { "Ola Pro", "The big Qwen3.5-9B brain on the PS4's GPU, in its own app.", C_WARN },
+    };
+    int yy = y + 140;
+    for (auto &it : items) {
+        G.round_rect(x, yy, w, 120, 26, C_CARD);
+        G.round_outline(x, yy, w, 120, 26, 2, C_CARD_EDGE);
+        G.circle(x + 50, yy + 60, 14, it.dot);
+        G.text(x + 90, yy + 18, it.title, 34, C_TEXT, true);
+        G.text(x + 90, yy + 66, it.desc, 26, C_MUTED);
+        yy += 140;
+    }
+}
+
+static void draw_header()
+{
+    G.round_rect_grad(70, 46, 84, 84, 42, C_ACCENT1, C_ACCENT2);
+    G.text(95, 54, "O", 50, C_TEXT, true);
+    G.text(176, 44, "Ola", 54, C_TEXT, true);
+    G.text(178, 112, "Your PS4 AI assistant", 24, C_MUTED);
+
+    // tabs
+    int tx = 640, ty = 58;
+    G.round_rect(tx - 12, ty - 10, 3 * 230 + 24, 76, 38, rgba(0xFFFFFF, 18));
+    for (int i = 0; i < 3; i++) {
+        int x = tx + i * 230;
+        if (i == tab) G.round_rect_grad(x, ty, 220, 56, 28, C_ACCENT1, C_ACCENT2);
+        int w = G.text_width(TAB_NAMES[i], 28);
+        G.text(x + (220 - w) / 2, ty + 9, TAB_NAMES[i], 28, i == tab ? C_TEXT : C_MUTED, i == tab);
+    }
+    G.text(tx - 80, ty + 12, "L1", 24, C_FAINT, true);
+    G.text(tx + 3 * 230 + 30, ty + 12, "R1", 24, C_FAINT, true);
+
+    // status pill
+    std::string st = g_ai.status();
+    bool ready = g_ai.ready();
+    bool bad = !ready && (st.find("No ") == 0 || st.find("fail") != std::string::npos);
+    int sw = G.text_width(st, 24) + 70;
+    int sx = 1850 - sw;
+    G.round_rect(sx, 62, sw, 50, 25, rgba(0xFFFFFF, 20));
+    G.circle(sx + 30, 87, 8, bad ? C_BAD : ready ? C_GOOD : C_WARN);
+    G.text(sx + 50, 70, st, 24, C_TEXT);
+}
+
+static void draw_hint(int &x, int y, char kind, const char *label)
+{
+    if (kind) { G.button_icon(x + 18, y + 18, 18, kind); x += 46; }
+    x = G.text(x, y + 2, label, 24, C_MUTED) + 36;
+}
+
+static void draw_pill_hint(int &x, int y, const char *key, const char *label)
+{
+    int kw = G.text_width(key, 20) + 24;
+    G.round_rect(x, y + 4, kw, 30, 10, rgba(0xFFFFFF, 30));
+    G.text(x + 12, y + 7, key, 20, C_TEXT, true);
+    x = G.text(x + kw + 10, y + 2, label, 24, C_MUTED) + 36;
+}
+
+static void draw_input_bar()
+{
+    int x = CHAT_X, y = 910, w = CHAT_W, h = 84;
+    G.round_rect(x, y, w, h, 42, rgba(0x141833, 240));
+    G.round_outline(x, y, w, h, 42, 2, kb_open ? C_ACCENT2 : C_CARD_EDGE);
+    std::string shown = input.empty() ? (tab == TAB_GAME ? "Ask about your game…" : "Ask Ola anything…") : input;
+    // keep the end of long input visible
+    while (G.text_width(shown, 30) > w - 200 && shown.size() > 1) shown.erase(0, 1);
+    int ex = G.text(x + 40, y + 20, shown, 30, input.empty() ? C_FAINT : C_TEXT);
+    if (kb_open && (now_us() / 500000) % 2 == 0) G.rect(ex + 3, y + 22, 3, 40, C_TEXT);
+    G.round_rect_grad(x + w - 140, y + 12, 124, 60, 30, C_ACCENT1, C_ACCENT2);
+    G.text(x + w - 112, y + 24, "Send", 28, C_TEXT, true);
+
+    int hx = CHAT_X, hy = 1020;
+    if (kb_open) {
+        draw_hint(hx, hy, 'x', "Key");
+        draw_hint(hx, hy, 's', "Delete");
+        draw_hint(hx, hy, 't', "Space");
+        draw_pill_hint(hx, hy, "L1", "Shift");
+        draw_pill_hint(hx, hy, "R2", "Send");
+        draw_hint(hx, hy, 'o', "Close");
+    } else if (quick_open) {
+        draw_hint(hx, hy, 'x', "Ask");
+        draw_hint(hx, hy, 'o', "Close");
+    } else {
+        draw_hint(hx, hy, 'x', "Type");
+        draw_hint(hx, hy, 't', "Quick questions");
+        if (tab == TAB_GAME) draw_hint(hx, hy, 's', "What should I do next?");
+        draw_pill_hint(hx, hy, "L1 R1", "Switch");
+        draw_hint(hx, hy, 'o', g_ai.busy() ? "Stop" : "Hold to quit");
+    }
+}
+
+static void draw_keyboard()
+{
+    int kw = 112, kh = 84, gap = 12;
+    int w = 10 * kw + 9 * gap + 80, h = 5 * (kh + gap) + 60;
+    int x = (Gfx::W - w) / 2, y = 880 - h - 10;
+    G.round_rect(x, y, w, h, 36, rgba(0x10132A, 248));
+    G.round_outline(x, y, w, h, 36, 2, C_CARD_EDGE);
+    for (int r = 0; r < 4; r++)
+        for (int c = 0; c < 10; c++) {
+            int kx = x + 40 + c * (kw + gap), ky = y + 30 + r * (kh + gap);
+            bool sel = kb_row == r && kb_col == c;
+            if (sel) G.round_rect_grad(kx, ky, kw, kh, 18, C_ACCENT1, C_ACCENT2);
+            else G.round_rect(kx, ky, kw, kh, 18, rgba(0xFFFFFF, 22));
+            char ch[2] = { KB_ROWS[r][c], 0 };
+            if (kb_shift && ch[0] >= 'a' && ch[0] <= 'z') ch[0] -= 32;
+            int tw = G.text_width(ch, 36);
+            G.text(kx + (kw - tw) / 2, ky + 16, ch, 36, C_TEXT, sel);
+        }
+    int widths[4] = { 2, 4, 2, 2 };
+    int kx = x + 40, ky = y + 30 + 4 * (kh + gap);
+    for (int i = 0; i < 4; i++) {
+        int ww = widths[i] * kw + (widths[i] - 1) * gap;
+        bool sel = kb_row == 4 && kb_col == i;
+        bool on = i == 0 && kb_shift;
+        if (sel || i == 3) G.round_rect_grad(kx, ky, ww, kh, 18, sel ? C_ACCENT1 : rgba(0x3A2F88), sel ? C_ACCENT2 : rgba(0x1F5A99));
+        else G.round_rect(kx, ky, ww, kh, 18, on ? rgba(0x7C5CFF, 120) : rgba(0xFFFFFF, 22));
+        int tw = G.text_width(KB_SPECIAL[i], 30);
+        G.text(kx + (ww - tw) / 2, ky + 20, KB_SPECIAL[i], 30, C_TEXT, sel);
+        kx += ww + gap;
+    }
+}
+
+static void draw_quick()
+{
+    const auto &list = tab == TAB_GAME ? QUICK_GAME : QUICK_CHAT;
+    int w = 900, rowh = 76, h = (int)list.size() * rowh + 110;
+    int x = (Gfx::W - w) / 2, y = 880 - h - 10;
+    G.round_rect(x, y, w, h, 36, rgba(0x10132A, 248));
+    G.round_outline(x, y, w, h, 36, 2, C_CARD_EDGE);
+    G.text(x + 40, y + 26, tab == TAB_GAME ? "Ask about your screenshot" : "Quick questions", 30, C_MUTED, true);
+    for (size_t i = 0; i < list.size(); i++) {
+        int ry = y + 84 + (int)i * rowh;
+        if ((int)i == quick_sel) G.round_rect_grad(x + 24, ry, w - 48, rowh - 10, 22, C_ACCENT1, C_ACCENT2);
+        G.text(x + 52, ry + 14, list[i], 30, C_TEXT, (int)i == quick_sel);
+    }
+}
+
+static void draw()
+{
+    G.begin_frame();
+    draw_header();
+
+    if (tab == TAB_PS4) draw_ps4_tab();
+    else if (msgs[tab].empty()) draw_empty(tab);
+    else {
+        // lay out from the bottom up
+        G.clip(0, CHAT_TOP, Gfx::W, CHAT_BOT - CHAT_TOP);
+        int y = CHAT_BOT - 10 + scroll_px[tab];
+        for (int i = (int)msgs[tab].size() - 1; i >= 0 && y > CHAT_TOP; i--) {
+            Laid L = lay(msgs[tab][i]);
+            y -= L.h;
+            if (y < CHAT_BOT) draw_bubble(msgs[tab][i], L, y);
+            y -= 34;
+        }
+        G.no_clip();
+    }
+
+    draw_input_bar();
+    if (kb_open) draw_keyboard();
+    if (quick_open) draw_quick();
+
+    if (!toast.empty() && now_us() < toast_until) {
+        int tw = G.text_width(toast, 28) + 80;
+        G.round_rect((Gfx::W - tw) / 2, 150, tw, 64, 32, rgba(0x2A2F55, 245));
+        G.text((Gfx::W - tw) / 2 + 40, 162, toast, 28, C_TEXT);
+    }
+    G.end_frame();
+}
+
+// ---- input --------------------------------------------------------------------------------------------
+static int pad_handle = -1;
+static uint32_t prev_buttons = 0;
+static uint64_t repeat_at = 0, circle_since = 0;
+
+static uint32_t read_buttons()
+{
+    if (pad_handle < 0) return 0;
+    OrbisPadData d;
+    if (scePadReadState(pad_handle, &d) != 0 || !d.connected) return 0;
+    uint32_t b = d.buttons;
+    // left stick acts as the D-pad
+    if (d.leftStick.x < 50) b |= ORBIS_PAD_BUTTON_LEFT;
+    if (d.leftStick.x > 205) b |= ORBIS_PAD_BUTTON_RIGHT;
+    if (d.leftStick.y < 50) b |= ORBIS_PAD_BUTTON_UP;
+    if (d.leftStick.y > 205) b |= ORBIS_PAD_BUTTON_DOWN;
+    if (d.rightStick.y < 60) b |= 0x40000000;   // right stick up = scroll up
+    if (d.rightStick.y > 195) b |= 0x80000000;  // right stick down = scroll down
+    return b;
+}
+
+static void kb_press()
+{
+    if (kb_row < 4) {
+        char ch = KB_ROWS[kb_row][kb_col];
+        if (kb_shift && ch >= 'a' && ch <= 'z') { ch -= 32; kb_shift = false; }
+        input += ch;
+    } else if (kb_col == 0) kb_shift = !kb_shift;
+    else if (kb_col == 1) input += ' ';
+    else if (kb_col == 2) { if (!input.empty()) input.pop_back(); }
+    else { std::string q = input; input.clear(); kb_open = false; send(q); }
+}
+
+static bool handle_input()
+{
+    uint32_t b = read_buttons();
+    uint32_t pressed = b & ~prev_buttons;
+    uint64_t t = now_us();
+    const uint32_t DIRS = ORBIS_PAD_BUTTON_UP | ORBIS_PAD_BUTTON_DOWN | ORBIS_PAD_BUTTON_LEFT | ORBIS_PAD_BUTTON_RIGHT | 0xC0000000;
+    if (b & DIRS & prev_buttons) { if (t >= repeat_at) { pressed |= b & DIRS; repeat_at = t + 90000; } }
+    else if (pressed & DIRS) repeat_at = t + 380000;
+    prev_buttons = b;
+    bool changed = pressed != 0;
+
+    // hold Circle for 2 s to quit (only when nothing is open)
+    if ((b & ORBIS_PAD_BUTTON_CIRCLE) && !kb_open && !quick_open && !g_ai.busy()) {
+        if (!circle_since) circle_since = t;
+        else if (t - circle_since > 2000000) sceSystemServiceLoadExec("exit", nullptr);
+    } else circle_since = 0;
+
+    if (kb_open) {
+        if (pressed & ORBIS_PAD_BUTTON_UP) kb_row = (kb_row + 4) % 5;
+        if (pressed & ORBIS_PAD_BUTTON_DOWN) kb_row = (kb_row + 1) % 5;
+        int cols = kb_row == 4 ? 4 : 10;
+        if (kb_col >= cols) kb_col = cols - 1;
+        if (pressed & ORBIS_PAD_BUTTON_LEFT) kb_col = (kb_col + cols - 1) % cols;
+        if (pressed & ORBIS_PAD_BUTTON_RIGHT) kb_col = (kb_col + 1) % cols;
+        if (pressed & ORBIS_PAD_BUTTON_CROSS) kb_press();
+        if (pressed & ORBIS_PAD_BUTTON_SQUARE) { if (!input.empty()) input.pop_back(); }
+        if (pressed & ORBIS_PAD_BUTTON_TRIANGLE) input += ' ';
+        if (pressed & ORBIS_PAD_BUTTON_L1) kb_shift = !kb_shift;
+        if (pressed & (ORBIS_PAD_BUTTON_R2 | ORBIS_PAD_BUTTON_OPTIONS)) { std::string q = input; input.clear(); kb_open = false; send(q); }
+        if (pressed & ORBIS_PAD_BUTTON_CIRCLE) kb_open = false;
+        return changed;
+    }
+    if (quick_open) {
+        const auto &list = tab == TAB_GAME ? QUICK_GAME : QUICK_CHAT;
+        if (pressed & ORBIS_PAD_BUTTON_UP) quick_sel = (quick_sel + (int)list.size() - 1) % (int)list.size();
+        if (pressed & ORBIS_PAD_BUTTON_DOWN) quick_sel = (quick_sel + 1) % (int)list.size();
+        if (pressed & ORBIS_PAD_BUTTON_CROSS) { quick_open = false; send(list[quick_sel]); }
+        if (pressed & (ORBIS_PAD_BUTTON_CIRCLE | ORBIS_PAD_BUTTON_TRIANGLE)) quick_open = false;
+        return changed;
+    }
+
+    if (pressed & ORBIS_PAD_BUTTON_L1) tab = (tab + 2) % 3;
+    if (pressed & ORBIS_PAD_BUTTON_R1) tab = (tab + 1) % 3;
+    if (pressed & ORBIS_PAD_BUTTON_CROSS) { if (tab == TAB_PS4) show_toast("PS4 controls are coming in a later update"); else { kb_open = true; kb_row = 1; kb_col = 0; } }
+    if (pressed & ORBIS_PAD_BUTTON_TRIANGLE) { if (tab != TAB_PS4) { quick_open = true; quick_sel = 0; } }
+    if ((pressed & ORBIS_PAD_BUTTON_SQUARE) && tab == TAB_GAME) send(QUICK_GAME[0]);
+    if ((pressed & ORBIS_PAD_BUTTON_CIRCLE) && g_ai.busy()) g_ai.cancel();
+    if (pressed & (ORBIS_PAD_BUTTON_UP | 0x40000000)) scroll_px[tab] += 120;
+    if (pressed & (ORBIS_PAD_BUTTON_DOWN | 0x80000000)) scroll_px[tab] = std::max(0, scroll_px[tab] - 120);
+    if ((pressed & ORBIS_PAD_BUTTON_OPTIONS) && !g_ai.busy()) { msgs[tab].clear(); scroll_px[tab] = 0; show_toast("Chat cleared"); }
+    return changed;
+}
+
+// ---- main ---------------------------------------------------------------------------------------------
+int main()
+{
+    static uint8_t jb_backup[512];
+    ola_syscall(500, 2 /* GoldHEN jailbreak: lets Ola read screenshots and /data */, jb_backup);
+    mkdir("/data/ola", 0777);
+    mkdir("/data/ola/models", 0777);
+    mkdir("/data/ola/guides", 0777);
+
+    if (!G.init("/app0/assets/fonts/NotoSans-Regular.ttf")) {
+        FILE *f = fopen("/data/ola/ola_error.txt", "w");
+        if (f) { fputs("Screen setup failed\n", f); fclose(f); }
+        sceSystemServiceLoadExec("exit", nullptr);
+        return 0;
+    }
+
+    OrbisUserServiceInitializeParams up;
+    up.priority = ORBIS_KERNEL_PRIO_FIFO_LOWEST;
+    sceUserServiceInitialize(&up);
+    scePadInit();
+    int user = 0;
+    if (sceUserServiceGetInitialUser(&user) == 0) pad_handle = scePadOpen(user, 0, 0, nullptr);
+
+    g_ai.start();
+
+    uint64_t last_draw = 0;
+    std::string last_status;
+    for (;;) {
+        bool dirty = handle_input();
+
+        // stream new text into the answer bubble
+        if (stream_tab >= 0) {
+            bool done = false;
+            std::string add = g_ai.take(done);
+            Msg *am = nullptr, *um = nullptr;
+            auto &v = msgs[stream_tab];
+            if (v.size() >= 2) { am = &v[v.size() - 1]; um = &v[v.size() - 2]; }
+            if (am && !add.empty()) { am->text += add; dirty = true; }
+            if (um && um->has_img && !um->img_ready) {
+                if (g_ai.thumbnail(um->img, um->iw, um->ih)) { um->img_ready = true; dirty = true; }
+            }
+            if (done) {
+                if (am) { am->streaming = false; if (am->text.empty()) am->text = "(stopped)"; }
+                stream_tab = -1;
+                dirty = true;
+            }
+        }
+        std::string st = g_ai.status();
+        if (st != last_status) { last_status = st; dirty = true; }
+
+        uint64_t t = now_us();
+        bool animating = stream_tab >= 0 || kb_open || (!toast.empty() && t < toast_until + 100000);
+        if (dirty || (animating && t - last_draw > 50000) || t - last_draw > 1000000) {
+            draw();
+            last_draw = t;
+        } else {
+            sceKernelUsleep(16000);
+        }
+    }
+}

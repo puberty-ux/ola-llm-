@@ -2,6 +2,19 @@
 
 An in-game AI assistant for the PS4: press a button combo while playing, and it looks at the screen and tells you what to do next. It starts with Marvel's Spider-Man.
 
+## Ola (the app)
+
+Ola is a PS4 **mini app**: it opens over your paused game (press the PS button), so you never lose your place.
+
+- **Game Help:** looks at your newest Share screenshot and tells you what to do next.
+- **Chat:** ask anything about your PS4, games, GoldHEN or homebrew.
+- Runs fully on the PS4 (llama.cpp on 6 CPU cores, model in fast direct memory). No PC or internet needed.
+
+**Setup:** put `Qwen_Qwen3.5-0.8B-Q4_K_M.gguf` and `Qwen3.5-0.8B.mmproj-Q8_0.gguf` in `/data/ola/models/`, then install `Ola.pkg` from the [Releases page](../../releases/tag/ola).
+Optional: game guides as plain text in `/data/ola/guides/<TITLEID>.txt` (paragraphs separated by blank lines); Ola uses the parts that match your question.
+
+Measured on a PS4 Slim (9.00): model loads in ~10 s, reads ~30 tokens/s, writes ~12 tokens/s.
+
 ## Plan
 
 1. **Memory test** (`mem_probe/`): a GoldHEN plugin that measures how much GPU memory a game leaves free. This decides whether the AI can run on the PS4 itself.

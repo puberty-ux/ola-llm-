@@ -26,13 +26,25 @@ static const char* ola_strcasestr(const char* h, const char* n) {
     return NULL;
 }
 
+// Sizes by seeking to the end (as Garlic's models.c): stat's st_size can't be trusted everywhere (shadPS4 returns
+// blocks there). -1 if missing.
 static long long ola_fsize(const char* p) {
-    struct stat st;
-    return stat(p, &st) == 0 ? (long long)st.st_size : -1;
+    DIR* d = opendir(p);   // a folder: size 0
+    if (d) {
+        closedir(d);
+        return 0;
+    }
+    int f = open(p, O_RDONLY);
+    if (f < 0) return -1;
+    long long n = (long long)lseek(f, 0, SEEK_END);
+    close(f);
+    return n;
 }
 static int ola_is_dir(const char* p) {
-    struct stat st;
-    return stat(p, &st) == 0 && S_ISDIR(st.st_mode);
+    DIR* d = opendir(p);
+    if (!d) return 0;
+    closedir(d);
+    return 1;
 }
 static void ola_mkdirs(const char* path) {   // mkdir -p
     char p[512];
@@ -377,14 +389,16 @@ static void ola_models_prepare(void) {
         if (!n_missing) return;
         long long total_mb = 0, free_mb = ola_free_mb("/user", &total_mb);
         static char note[900];
+        char free_line[64] = "";
+        if (free_mb > 0) snprintf(free_line, sizeof(free_line), " Free space now: %.1f GB.", free_mb / 1024.0);
         snprintf(note, sizeof(note),
                  "Ola Pro runs Qwen3.5-9B on your PS4's graphics chip. Its files (%.1f GB still to get) go to "
-                 "/data/ola/models. Free space now: %.1f GB.\n\n"
+                 "/data/ola/models.%s\n\n"
                  "Download: over Wi-Fi from this app's GitHub page. Circle pauses it; it carries on where it stopped "
                  "the next time.\n"
                  "Copy over FTP instead: put the .part files from the qwen-models release in /data/ola/models, then "
                  "start Ola Pro again; it joins them.",
-                 missing / 1073741824.0, free_mb >= 0 ? free_mb / 1024.0 : 0.0);
+                 missing / 1073741824.0, free_line);
         int can_skip = need_missing == 0;
         SetRow rows[3];
         int n = 0;

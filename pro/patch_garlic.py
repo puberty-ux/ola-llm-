@@ -122,7 +122,9 @@ patch("chat/settings.inc", [
 ])
 
 # ---- the name on screen -----------------------------------------------------------------------------------------------
-patch("chat/ui.c", [('"Garlic"', '"Ola"'), ('"LLM"', '"Pro"')], count=0)
+for rel in ("chat/ui.c", "chat/ui_settings.inc", "chat/ui_voice.inc"):
+    patch(rel, [('"Garlic"', '"Ola"'), ('"LLM"', '"Pro"')], count=0)
+patch("chat/main.c", [('s.title = L"Garlic LLM";', 's.title = L"Ola Pro";')])
 patch("chat/ui.c", [('"Qwen3.5  ·  Parakeet  ·  Nemotron  ·  Chatterbox"',
                      '"Based on Garlic LLM by Leonardo Alegría  ·  Qwen3.5  ·  Parakeet  ·  Chatterbox"')])
 for rel in ("chat/ui_strings.inc", "chat/settings.inc"):

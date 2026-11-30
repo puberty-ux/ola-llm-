@@ -62,6 +62,11 @@ jobs:
                  -e 's/cpu_ctx->work_data = new uint8_t\[cplan.work_size\];/cpu_ctx->work_data = (uint8_t *) ggml_aligned_malloc(cplan.work_size);/' \
                  llama.cpp/ggml/src/ggml-cpu/ggml-cpu.cpp
           grep -c "ggml_aligned_free(cpu_ctx->work_data, cpu_ctx->work_size)\|ggml_aligned_malloc(cplan.work_size)" llama.cpp/ggml/src/ggml-cpu/ggml-cpu.cpp | grep -q 3
+          # Each scheduler mallocs graph_size*MAX_SPLIT_INPUTS*2 tensors (~80 MB) for copies between backends. Ola
+          # only has the CPU backend, so there are no such copies: 4 is plenty and saves ~80 MB per scheduler
+          # (the chat model, vision and Whisper's four each have one).
+          sed -i 's/^#define GGML_SCHED_MAX_SPLIT_INPUTS 30$/#define GGML_SCHED_MAX_SPLIT_INPUTS 4/' llama.cpp/ggml/src/ggml-backend.cpp
+          grep -q "^#define GGML_SCHED_MAX_SPLIT_INPUTS 4$" llama.cpp/ggml/src/ggml-backend.cpp
 
       - name: Build llama.cpp static libraries
         run: |

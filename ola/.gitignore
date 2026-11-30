@@ -8,3 +8,4 @@ pkg.gp4
 models/
 third_party/libjbc/
 pro/
+third_party/whisper/

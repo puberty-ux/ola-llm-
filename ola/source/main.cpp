@@ -4,7 +4,7 @@
 //   Chat       ask anything about your PS4, games or homebrew
 //   PS4        switch to Ola Pro (Qwen3.5-9B on the GPU: web research, PS4 tools, voice)
 //
-// Controls: L1/R1 switch tabs, X type, Triangle quick questions, Square ask about your screenshot,
+// Controls: L1/R1 switch tabs, X type, hold R2 to talk, Triangle quick questions, Square ask about your screenshot,
 // Up/Down scroll, Circle stop/close, hold Circle 2 s to quit. PS button returns to your game and
 // Ola stays loaded in the background, ready for the next question.
 
@@ -21,6 +21,7 @@
 #include "gfx.h"
 #include "ai.h"
 #include "pro_switch.h"
+#include "voice.h"
 
 extern "C" {
 int sceSystemServiceLoadExec(const char *path, const char *args[]);
@@ -83,7 +84,10 @@ static const std::vector<std::string> QUICK_CHAT = {
     "What's the difference between rest mode and turning off?", "Recommend a game like Spider-Man",
 };
 
-static bool pro_confirm = false;   // "Close your game and open Ola Pro?" is showing
+static bool pro_confirm = false;
+static int g_user = 0;
+static float voice_levels[48];
+static int voice_nlev = 0;   // "Close your game and open Ola Pro?" is showing
 
 static std::string toast;
 static uint64_t toast_until = 0;
@@ -293,6 +297,37 @@ static void draw_ps4_tab()
     }
 }
 
+static void draw_voice()
+{
+    bool rec = voice::recording();
+    int w = 760, h = 250, x = (Gfx::W - w) / 2, y = 600;
+    G.rect(0, 150, Gfx::W, 750, rgba(0x05060F, 120));
+    G.round_rect(x, y, w, h, 36, rgba(0x10132A));
+    G.round_outline(x, y, w, h, 36, 2, rec ? C_ACCENT2 : C_ACCENT1);
+    G.round_rect_grad(x + 40, y + 40, 70, 70, 35, C_ACCENT1, C_ACCENT2);
+    // a small microphone
+    G.round_rect(x + 66, y + 54, 18, 30, 9, C_TEXT);
+    G.rect(x + 74, y + 86, 2, 10, C_TEXT);
+    G.rect(x + 64, y + 96, 22, 3, C_TEXT);
+    if (rec) {
+        char b[64];
+        snprintf(b, sizeof(b), "Listening…  %.0f s", voice::seconds());
+        G.text(x + 140, y + 44, b, 36, C_TEXT, true);
+        G.text(x + 140, y + 92, "Release R2 to send", 26, C_MUTED);
+        int n = 48, bw = 10, gap = 4, bx = x + 40, by = y + 210;
+        for (int i = 0; i < n; i++) {
+            float v = voice_levels[(voice_nlev + i) % n];
+            int bh = 6 + (int)(v * 70);
+            G.round_rect(bx + i * (bw + gap), by - bh, bw, bh, 4, i % 2 ? C_ACCENT2 : C_ACCENT1);
+        }
+    } else {
+        G.text(x + 140, y + 44, "Understanding what you said…", 36, C_TEXT, true);
+        G.text(x + 140, y + 92, "Speech to text runs on your PS4", 26, C_MUTED);
+        int dots = (int)(now_us() / 300000) % 4;
+        for (int i = 0; i < 3; i++) G.circle(x + 160 + i * 34, y + 180, 10, i < dots ? C_ACCENT2 : rgba(0xFFFFFF, 40));
+    }
+}
+
 static void draw_pro_confirm()
 {
     int w = 980, h = 330, x = (Gfx::W - w) / 2, y = 330;
@@ -381,6 +416,7 @@ static void draw_input_bar()
         draw_hint(hx, hy, 'o', "Close");
     } else {
         draw_hint(hx, hy, 'x', "Type");
+        draw_pill_hint(hx, hy, "R2", "Hold to talk");
         draw_hint(hx, hy, 't', "Quick questions");
         if (tab == TAB_GAME) draw_hint(hx, hy, 's', "What should I do next?");
         draw_pill_hint(hx, hy, "L1 R1", "Switch");
@@ -465,6 +501,7 @@ static void draw()
         draw_hint(hx, hy, 'o', "Hold to quit");
     }
     if (pro_confirm) draw_pro_confirm();
+    if (voice::recording() || voice::transcribing()) draw_voice();
     if (kb_open) draw_keyboard();
     if (quick_open) draw_quick();
 
@@ -550,6 +587,21 @@ static bool handle_input()
         return changed;
     }
 
+    // voice: hold R2 to talk (not on the PS4 tab)
+    if (voice::recording()) {
+        if (!(b & ORBIS_PAD_BUTTON_R2)) {
+            voice::stop();
+            std::string e = voice::error();
+            if (!e.empty()) show_toast(e);
+        }
+        return true;
+    }
+    if ((pressed & ORBIS_PAD_BUTTON_R2) && tab != TAB_PS4 && !pro_confirm && !voice::transcribing()) {
+        if (g_ai.busy()) show_toast("Ola is still answering — press Circle to stop");
+        else if (!voice::start(g_user)) show_toast(voice::error());
+        else { voice_nlev = 0; for (float &v : voice_levels) v = 0; }
+        return true;
+    }
     if (pro_confirm) {
         if (pressed & ORBIS_PAD_BUTTON_CIRCLE) { pro_confirm = false; prev_buttons = b; return true; }
         if (pressed & ORBIS_PAD_BUTTON_CROSS) {
@@ -604,6 +656,7 @@ int main()
     scePadInit();
     int user = 0;
     if (sceUserServiceGetInitialUser(&user) == 0) pad_handle = scePadOpen(user, 0, 0, nullptr);
+    g_user = user;
 
     g_ai.start();
 
@@ -635,18 +688,34 @@ int main()
             static int step = 0;
             if (step == 0 && g_ai.ready()) { tab = TAB_CHAT; send("What are GoldHEN plugins?"); step = 1; dirty = true; }
             else if (step == 1 && stream_tab < 0) { tab = TAB_GAME; send("What should I do next?"); step = 2; dirty = true; }
-            else if (step == 2 && stream_tab < 0) {
+            else if (step == 2 && stream_tab < 0) {   // voice: a spoken question from a WAV file
+                if (voice::test_wav("/app0/test/voice.wav")) { tab = TAB_CHAT; step = 4; } else step = 5;
+            }
+            else if (step == 4 && !voice::transcribing() && stream_tab < 0) step = 5;   // (its answer streams first)
+            else if (step == 5 && stream_tab < 0) {
                 FILE *f = fopen("/data/ola/autotest_done.txt", "w");
                 if (f) { fputs("done\n", f); fclose(f); }
-                step = 3;
+                step = 6;
             }
         }
 #endif
         std::string st = g_ai.status();
         if (st != last_status) { last_status = st; dirty = true; }
+        if (voice::recording()) { voice_levels[voice_nlev++ % 48] = voice::level(); dirty = true; }
+        {
+            std::string spoken;
+            if (voice::result(spoken)) {
+                std::string e = voice::error();
+                if (!e.empty()) show_toast(e);
+                else if (spoken.empty()) show_toast("I didn't catch that — hold R2 and try again");
+                else send(spoken);
+                dirty = true;
+            }
+        }
 
         uint64_t t = now_us();
-        bool animating = stream_tab >= 0 || kb_open || (!toast.empty() && t < toast_until + 100000);
+        bool animating = stream_tab >= 0 || kb_open || voice::recording() || voice::transcribing() ||
+                         (!toast.empty() && t < toast_until + 100000);
         // while the AI writes, redraw ~8 times a second so the AI keeps most of the CPU
         uint64_t min_gap = stream_tab >= 0 ? 120000 : 33000;
         static bool pending = false;

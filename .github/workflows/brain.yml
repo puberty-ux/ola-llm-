@@ -102,7 +102,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ola/models
-          key: ola-models-qwen35-0.8b-q4km-mmproj-q8-v1
+          key: ola-models-qwen35-0.8b-q4km-mmproj-q8-whisper-tiny-v2
 
       - name: Get AI models
         run: |
@@ -111,8 +111,10 @@ jobs:
             https://huggingface.co/bartowski/Qwen_Qwen3.5-0.8B-GGUF/resolve/main/Qwen_Qwen3.5-0.8B-Q4_K_M.gguf
           [ -s Qwen3.5-0.8B.mmproj-Q8_0.gguf ] || curl -fL --retry 3 -o Qwen3.5-0.8B.mmproj-Q8_0.gguf \
             https://huggingface.co/mradermacher/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B.mmproj-Q8_0.gguf
+          [ -s ggml-tiny-q5_1.bin ] || curl -fL --retry 3 -o ggml-tiny-q5_1.bin \
+            https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q5_1.bin
           ls -la
-          sha256sum *.gguf
+          sha256sum *.gguf *.bin
 
       - name: Get libjbc and Ola Pro
         env:
@@ -122,6 +124,10 @@ jobs:
           git -C ola/third_party/libjbc fetch -q --depth 1 https://github.com/bucanero/ps4-libjbc 835fe016ff0ae5dd89b9249f39cc0fe093fd07dd || \
             git -C ola/third_party/libjbc fetch -q --depth 1 https://github.com/bucanero/ps4-libjbc master
           git -C ola/third_party/libjbc checkout -q FETCH_HEAD
+          # whisper.cpp (voice input), built on llama.cpp's ggml
+          git init -q ola/third_party/whisper
+          git -C ola/third_party/whisper fetch -q --depth 1 https://github.com/ggml-org/whisper.cpp b028db2ee0a4cba654c1699b0f5400d515227365
+          git -C ola/third_party/whisper checkout -q FETCH_HEAD
           # Ola carries Ola Pro (built by pro.yml) and installs it on the first switch
           mkdir -p ola/pro
           gh release download ola-pro -p OlaPro.pkg -D ola/pro --clobber || echo "No Ola Pro build yet: Ola is built without it"
@@ -171,6 +177,9 @@ jobs:
           mkdir -p $G/test emu
           cp -r ola/eboot.bin ola/sce_sys ola/sce_module ola/assets ola/models $G/
           python3 tools/make_test_screenshot.py $G/test/test.jpg
+          # a spoken question for the voice test (espeak-ng, 16 kHz mono)
+          sudo apt-get install -y -qq espeak-ng sox >/dev/null || true
+          espeak-ng -s 150 -w /tmp/v.wav "How do I free up storage space on my PS4?" && sox /tmp/v.wav -r 16000 -c 1 -b 16 $G/test/voice.wav || true
           ls -la $G $G/sce_sys
           # shadPS4 (latest release)
           gh release view -R shadps4-emu/shadPS4 --json tagName,assets --jq '.tagName, .assets[].name'

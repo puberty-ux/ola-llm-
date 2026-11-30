@@ -51,7 +51,7 @@ static std::string model_path()
     const char *names[] = { "/data/ola/models/ggml-tiny-q5_1.bin", "/app0/models/ggml-tiny-q5_1.bin",
                             "/data/ola/models/ggml-base-q5_1.bin", "/app0/models/ggml-base-q5_1.bin" };
     struct stat st;
-    for (auto n : names) if (stat(n, &st) == 0 && st.st_size > 1000000) return n;
+    for (auto n : names) if (stat(n, &st) == 0 && st.st_size > 0) return n;
     return "";
 }
 

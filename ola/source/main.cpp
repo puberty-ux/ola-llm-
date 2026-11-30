@@ -247,7 +247,7 @@ static void draw_header()
     G.text(178, 112, "Your PS4 AI assistant", 24, C_MUTED);
 
     // tabs
-    int tx = 640, ty = 58;
+    int tx = 600, ty = 58;
     G.round_rect(tx - 12, ty - 10, 3 * 230 + 24, 76, 38, rgba(0xFFFFFF, 18));
     for (int i = 0; i < 3; i++) {
         int x = tx + i * 230;
@@ -321,7 +321,8 @@ static void draw_keyboard()
     int kw = 112, kh = 84, gap = 12;
     int w = 10 * kw + 9 * gap + 80, h = 5 * (kh + gap) + 60;
     int x = (Gfx::W - w) / 2, y = 880 - h - 10;
-    G.round_rect(x, y, w, h, 36, rgba(0x10132A, 248));
+    G.rect(0, 150, Gfx::W, 750, rgba(0x05060F, 150));
+    G.round_rect(x, y, w, h, 36, rgba(0x10132A));
     G.round_outline(x, y, w, h, 36, 2, C_CARD_EDGE);
     for (int r = 0; r < 4; r++)
         for (int c = 0; c < 10; c++) {
@@ -353,7 +354,8 @@ static void draw_quick()
     const auto &list = tab == TAB_GAME ? QUICK_GAME : QUICK_CHAT;
     int w = 900, rowh = 76, h = (int)list.size() * rowh + 110;
     int x = (Gfx::W - w) / 2, y = 880 - h - 10;
-    G.round_rect(x, y, w, h, 36, rgba(0x10132A, 248));
+    G.rect(0, 150, Gfx::W, 750, rgba(0x05060F, 150));
+    G.round_rect(x, y, w, h, 36, rgba(0x10132A));
     G.round_outline(x, y, w, h, 36, 2, C_CARD_EDGE);
     G.text(x + 40, y + 26, tab == TAB_GAME ? "Ask about your screenshot" : "Quick questions", 30, C_MUTED, true);
     for (size_t i = 0; i < list.size(); i++) {

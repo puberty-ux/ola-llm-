@@ -237,12 +237,16 @@ static bool load_models()
         v.image_max_tokens = IMAGE_MAX_TOKENS;
         mctx = mtmd_init_from_file(vp.c_str(), model, v);
     }
+    // friendly label from the model description, e.g. "qwen35 0.8B Q4_K - Medium" -> "0.8B"
     char desc[128];
     llama_model_desc(model, desc, sizeof(desc));
+    std::string d = desc, size;
+    size_t a = d.find(' ');
+    if (a != std::string::npos) size = d.substr(a + 1, d.find(' ', a + 1) - a - 1);
     std::lock_guard<std::mutex> l(mu);
     st_vision = mctx != nullptr;
     st_ready = true;
-    st_status = std::string("Ready · ") + desc + (mctx ? " + vision" : "");
+    st_status = "Ready · " + (size.empty() ? std::string("AI") : size + " AI") + (mctx ? " + vision" : "");
     return true;
 }
 

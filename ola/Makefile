@@ -9,9 +9,11 @@ CONTENT_ID  := IV0000-OLAL00010_00-OLAASSISTANT0000
 TOOLCHAIN   := $(OO_PS4_TOOLCHAIN)
 INTDIR      := build
 SHARED      := ../brain/source
+JBC         := third_party/libjbc
 LIBMODULES  := $(wildcard sce_module/*)
 ABOUT       := $(wildcard sce_sys/about/right.sprx)
 ASSETS      := assets/fonts/NotoSans-Regular.ttf assets/knowledge/ps4.txt
+ASSETS      += $(wildcard pro/OlaPro.pkg)
 ifeq ($(WITH_MODELS),1)
 ASSETS      += $(wildcard models/*.gguf)
 endif
@@ -28,7 +30,7 @@ COMMON      := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -c -O2 -Wa
                -include $(SHARED)/ps4_compat.h
 CFLAGS      := $(COMMON)
 CXXFLAGS    := $(EXTRA) -nostdinc++ -isystem $(TOOLCHAIN)/include/c++/v1 $(COMMON) -std=c++17 -fexceptions -fcxx-exceptions \
-               -I$(LLAMA_SRC)/include -I$(LLAMA_SRC)/ggml/include -I$(LLAMA_SRC)/tools/mtmd
+               -I$(LLAMA_SRC)/include -I$(LLAMA_SRC)/ggml/include -I$(LLAMA_SRC)/tools/mtmd -I$(JBC)
 
 LLAMA_LIBS  := $(shell find $(LLAMA_BUILD) -name 'libmtmd.a' | head -1) \
                $(shell find $(LLAMA_BUILD) -name 'libllama.a' | head -1) \
@@ -41,15 +43,21 @@ LIBS        := -lc -lkernel -lc++ -lSceSystemService -lSceVideoOut -lSceGnmDrive
                -lScePad -lSceUserService
 LDFLAGS     := -m elf_x86_64 -pie --script $(TOOLCHAIN)/link.x --eh-frame-hdr -L$(TOOLCHAIN)/lib
 
-OBJS        := $(INTDIR)/main.o $(INTDIR)/gfx.o $(INTDIR)/ai.o $(INTDIR)/dmem_arena.o $(INTDIR)/ps4_compat.o
+OBJS        := $(INTDIR)/main.o $(INTDIR)/gfx.o $(INTDIR)/ai.o $(INTDIR)/pro_switch.o $(INTDIR)/dmem_arena.o $(INTDIR)/ps4_compat.o \
+               $(INTDIR)/jbc_jailbreak.o $(INTDIR)/jbc_kernelrw.o $(INTDIR)/jbc_utils.o
 
 all: $(CONTENT_ID).pkg
 
 $(INTDIR):
 	mkdir -p $(INTDIR)
 
-$(INTDIR)/%.o: source/%.cpp source/gfx.h source/ai.h source/third_party/stb_truetype.h | $(INTDIR)
+$(INTDIR)/%.o: source/%.cpp source/gfx.h source/ai.h source/pro_switch.h source/third_party/stb_truetype.h | $(INTDIR)
 	$(CXX) $(CXXFLAGS) -o $@ $<
+
+# libjbc (sandbox escape and credentials, as Nova Vault uses it), checked out by the workflow
+$(INTDIR)/jbc_%.o: $(JBC)/%.c | $(INTDIR)
+	$(CC) --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -c -O2 -nostdlib -ffreestanding -mno-red-zone \
+	      -isystem $(TOOLCHAIN)/include -I$(JBC) -o $@ $<
 
 $(INTDIR)/%.o: $(SHARED)/%.c | $(INTDIR)
 	$(CC) $(CFLAGS) -o $@ $<

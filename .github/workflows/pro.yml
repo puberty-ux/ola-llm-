@@ -1,0 +1,113 @@
+# Builds Ola Pro: Garlic LLM's chat app (GPL-3.0, Qwen3.5-9B on the PS4 GPU) with Ola's changes (pro/).
+# Publishes release "ola-pro" (OlaPro.pkg), then rebuilds Ola so it carries the new Ola Pro.
+name: Build Ola Pro
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "pro/**"
+      - "ola/assets/knowledge/**"
+      - ".github/workflows/pro.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: pro-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang lld cmake >/dev/null
+          echo "OO_PS4_TOOLCHAIN=$GITHUB_WORKSPACE/OpenOrbis/PS4Toolchain" >> $GITHUB_ENV
+          clang --version | head -1
+
+      - name: Download OpenOrbis toolchain
+        run: |
+          curl -sL https://github.com/illusion0001/OpenOrbis-PS4-Toolchain/releases/latest/download/toolchain.tar.gz | tar xz -C ./
+          chmod +x "$OO_PS4_TOOLCHAIN"/bin/linux/* || true
+
+      - name: Cache mbedTLS and curl
+        id: netlibs
+        uses: actions/cache@v4
+        with:
+          path: netlibs
+          key: netlibs-mbedtls2.16.12-curl7.64.1-v1
+
+      - name: Build mbedTLS and curl (as Apollo / Nova Vault)
+        if: steps.netlibs.outputs.cache-hit != 'true'
+        run: |
+          TC=$GITHUB_WORKSPACE/brain/cmake/openorbis.cmake
+          git clone -q --depth 1 -b mbedtls-2.16.12 https://github.com/Mbed-TLS/mbedtls
+          sed -i 's|^//#define MBEDTLS_NO_UDBL_DIVISION|#define MBEDTLS_NO_UDBL_DIVISION|' mbedtls/include/mbedtls/config.h
+          cmake -S mbedtls -B mbedtls/orbis -DCMAKE_TOOLCHAIN_FILE=$TC -DCMAKE_BUILD_TYPE=Release -DENABLE_TESTING=OFF -DENABLE_PROGRAMS=OFF >/dev/null
+          make -C mbedtls/orbis -j4 >/dev/null
+          mkdir -p netlibs/include netlibs/lib
+          cp -R mbedtls/include/mbedtls netlibs/include/
+          cp mbedtls/orbis/library/libmbed*.a netlibs/lib/
+          cp -R netlibs/include/mbedtls "$OO_PS4_TOOLCHAIN/include/" && cp netlibs/lib/*.a "$OO_PS4_TOOLCHAIN/lib/"
+          git clone -q --depth 1 https://github.com/bucanero/oosdk_libraries
+          cmake -S oosdk_libraries/curl-7.64.1 -B curl-orbis -DCMAKE_TOOLCHAIN_FILE=$TC -DCMAKE_USE_MBEDTLS=1 -DCMAKE_USE_OPENSSL=0 \
+            -DUSE_UNIX_SOCKETS=0 -DENABLE_THREADED_RESOLVER=0 -DENABLE_IPV6=0 -DBUILD_CURL_EXE=0 -DBUILD_SHARED_LIBS=0 \
+            -DCURL_ZLIB=0 -DHTTP_ONLY=1 -DBUILD_TESTING=0 -DCMAKE_BUILD_TYPE=Release >/dev/null
+          make -C curl-orbis -j4 libcurl >/dev/null
+          cp curl-orbis/lib/libcurl.a netlibs/lib/
+          cp -R oosdk_libraries/curl-7.64.1/include/curl netlibs/include/
+          ls -la netlibs/lib
+
+      - name: Install mbedTLS and curl into the toolchain
+        run: |
+          cp -R netlibs/include/* "$OO_PS4_TOOLCHAIN/include/"
+          cp netlibs/lib/*.a "$OO_PS4_TOOLCHAIN/lib/"
+
+      - name: libssl 1.1 for PkgTool
+        run: |
+          mkdir -p ssl11
+          docker run --rm -v "$GITHUB_WORKSPACE/ssl11:/out" ubuntu:20.04 bash -c \
+            "apt-get update -qq && apt-get install -y -qq libssl1.1 >/dev/null && cp /usr/lib/x86_64-linux-gnu/libssl.so.1.1 /usr/lib/x86_64-linux-gnu/libcrypto.so.1.1 /out/"
+          sudo chown -R $(id -u) ssl11 && ls ssl11
+
+      - name: Get Garlic LLM (pinned) and its third-party files
+        run: |
+          git init -q garlic
+          git -C garlic fetch -q --depth 1 https://github.com/leonardo-alegria/garlic-llm "$(cat pro/GARLIC_COMMIT)"
+          git -C garlic checkout -q FETCH_HEAD
+          mkdir -p garlic/third_party/sdefl garlic/third_party/qrcodegen
+          curl -sSfL https://raw.githubusercontent.com/vurtun/lib/master/sdefl.h -o garlic/third_party/sdefl/sdefl.h
+          curl -sSfL https://raw.githubusercontent.com/nayuki/QR-Code-generator/master/c/qrcodegen.c -o garlic/third_party/qrcodegen/qrcodegen.c
+          curl -sSfL https://raw.githubusercontent.com/nayuki/QR-Code-generator/master/c/qrcodegen.h -o garlic/third_party/qrcodegen/qrcodegen.h
+
+      - name: Patch Garlic into Ola Pro
+        run: python3 pro/patch_garlic.py garlic
+
+      - name: Build Ola Pro
+        run: |
+          mkdir -p gtc/zig gtc/OpenOrbis
+          ln -s "$OO_PS4_TOOLCHAIN" gtc/OpenOrbis/PS4Toolchain
+          cp pro/zig_standin.sh gtc/zig/zig && chmod +x gtc/zig/zig
+          cd garlic
+          GARLIC_TOOLCHAIN=$GITHUB_WORKSPACE/gtc LD_LIBRARY_PATH=$GITHUB_WORKSPACE/ssl11 DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 \
+            python3 build_chat.py 2>&1 | grep -v "^> .*zig cc" | tail -60
+          mkdir -p ../out && cp build/chat/IV0000-OLAL00011_00-*.pkg ../out/OlaPro.pkg
+          ls -la ../out
+
+      - name: Publish Ola Pro
+        run: |
+          gh release delete ola-pro -y --cleanup-tag || true
+          gh release create ola-pro out/OlaPro.pkg --target "$GITHUB_SHA" -t "Ola Pro (latest build)" \
+            -n "Ola Pro: Qwen3.5-9B on the PS4's GPU, with web research, PS4 tools (it asks first) and voice. Based on Garlic LLM by Leonardo Alegría (GPL-3.0). Usually you don't need this file: Ola installs it the first time you switch. The AI files (5.2 GB) are on the qwen-models release; Ola Pro downloads them itself. Built from ${GITHUB_SHA::8}."
+
+      - name: Rebuild Ola with this Ola Pro inside
+        run: gh workflow run brain.yml --ref main

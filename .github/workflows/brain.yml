@@ -114,6 +114,19 @@ jobs:
           ls -la
           sha256sum *.gguf
 
+      - name: Get libjbc and Ola Pro
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git init -q ola/third_party/libjbc
+          git -C ola/third_party/libjbc fetch -q --depth 1 https://github.com/bucanero/ps4-libjbc 835fe016ff0ae5dd89b9249f39cc0fe093fd07dd || \
+            git -C ola/third_party/libjbc fetch -q --depth 1 https://github.com/bucanero/ps4-libjbc master
+          git -C ola/third_party/libjbc checkout -q FETCH_HEAD
+          # Ola carries Ola Pro (built by pro.yml) and installs it on the first switch
+          mkdir -p ola/pro
+          gh release download ola-pro -p OlaPro.pkg -D ola/pro --clobber || echo "No Ola Pro build yet: Ola is built without it"
+          ls -la ola/pro
+
       - name: Build Ola
         run: |
           mkdir -p ola/sce_module ola/sce_sys/about

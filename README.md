@@ -31,3 +31,15 @@ A PS4 with GoldHEN 2.3 or newer (plugins enabled). Developed for firmware 9.00.
 ## Credits
 
 The plugin approach follows [vcfg](https://github.com/Melnikoff07/vcfg) and the [GoldHEN plugins](https://github.com/GoldHEN/GoldHEN_Plugins_Repository). The planned GPU engine builds on [Garlic LLM](https://github.com/leonardo-alegria/garlic-llm) (GPL-3.0).
+
+
+## Ola Pro (Qwen3.5-9B)
+
+Ola's PS4 tab switches to **Ola Pro**: Qwen3.5-9B on the PS4's GPU with web research, PS4 tools (it always asks
+before changing anything) and voice. It closes the game, because it needs the PS4's memory and graphics chip.
+See [pro/README.md](pro/README.md).
+
+## License
+
+GPL-3.0 (see LICENSE). Ola Pro is built from Garlic LLM by Leonardo Alegría (GPL-3.0); libjbc and the Apollo / Nova
+Vault approach to PKG installs, cheats and fan control are credited where they are used.

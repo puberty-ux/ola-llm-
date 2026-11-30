@@ -2,7 +2,7 @@
 //
 //   Game Help  look at your newest Share screenshot and tell you what to do
 //   Chat       ask anything about your PS4, games or homebrew
-//   PS4        what's coming next (internet research, PS4 controls, voice, Ola Pro 9B)
+//   PS4        switch to Ola Pro (Qwen3.5-9B on the GPU: web research, PS4 tools, voice)
 //
 // Controls: L1/R1 switch tabs, X type, Triangle quick questions, Square ask about your screenshot,
 // Up/Down scroll, Circle stop/close, hold Circle 2 s to quit. PS button returns to your game and
@@ -20,6 +20,7 @@
 
 #include "gfx.h"
 #include "ai.h"
+#include "pro_switch.h"
 
 extern "C" {
 int sceSystemServiceLoadExec(const char *path, const char *args[]);
@@ -82,6 +83,8 @@ static const std::vector<std::string> QUICK_CHAT = {
     "What's the difference between rest mode and turning off?", "Recommend a game like Spider-Man",
 };
 
+static bool pro_confirm = false;   // "Close your game and open Ola Pro?" is showing
+
 static std::string toast;
 static uint64_t toast_until = 0;
 static uint64_t now_us() { return sceKernelGetProcessTime(); }
@@ -91,7 +94,7 @@ static void show_toast(const std::string &s) { toast = s; toast_until = now_us()
 static void send(const std::string &question)
 {
     if (question.empty()) return;
-    if (tab == TAB_PS4) { show_toast("PS4 controls are coming in a later update"); return; }
+    if (tab == TAB_PS4) { show_toast("Press X to switch to Ola Pro"); return; }
     if (!g_ai.ready()) { show_toast("Ola is still loading — one moment"); return; }
     if (g_ai.busy()) { show_toast("Ola is still answering — press Circle to stop"); return; }
 
@@ -248,25 +251,64 @@ static void draw_empty(int t)
 
 static void draw_ps4_tab()
 {
-    int x = 300, y = 210, w = 1320;
-    G.text(x, y, "Coming next to Ola", 44, C_TEXT, true);
-    G.text(x, y + 64, "These are being built. Ola will always ask you before changing anything.", 28, C_MUTED);
+    int x = 300, y = 196, w = 1320;
+    // the Ola Pro card
+    G.round_rect(x, y, w, 300, 34, C_CARD);
+    G.round_outline(x, y, w, 300, 34, 2, C_ACCENT1);
+    G.round_rect_grad(x + 44, y + 44, 96, 96, 48, C_ACCENT1, C_ACCENT2);
+    G.text(x + 72, y + 54, "O", 56, C_TEXT, true);
+    int tx = G.text(x + 170, y + 40, "Ola Pro", 50, C_TEXT, true);
+    const char *chip = "Qwen3.5-9B · GPU";
+    G.round_rect(tx + 18, y + 54, G.text_width(chip, 24) + 40, 40, 20, rgba(0xFFFFFF, 26));
+    G.text(tx + 38, y + 58, chip, 24, C_TEXT, true);
+    G.text(x + 170, y + 108, "A much smarter Ola. It runs on the PS4's graphics chip, so your game has to close.", 28, C_MUTED);
+    bool inst = pro_installed();
+    const char *state = inst ? "Installed and ready" : pro_bundled() ? "Comes with this app: it installs itself the first time (about a minute)"
+                                                               : "Not installed: install OlaPro.pkg with the Package Installer";
+    G.circle(x + 184, y + 180, 9, inst ? C_GOOD : C_WARN);
+    G.text(x + 206, y + 162, state, 28, C_TEXT);
+    G.round_rect_grad(x + 170, y + 216, 470, 60, 30, C_ACCENT1, C_ACCENT2);
+    G.button_icon(x + 206, y + 246, 18, 'x');
+    G.text(x + 238, y + 228, "Switch to Ola Pro", 30, C_TEXT, true);
+    auto note = G.wrap("Save your game first. Ola Pro downloads its AI files (5.2 GB) the first time.", 24, w - 720);
+    for (size_t k = 0; k < note.size() && k < 2; k++) G.text(x + 670, y + 214 + (int)k * 32, note[k], 24, C_FAINT);
+
     struct Item { const char *title, *desc; Color dot; };
     Item items[] = {
-        { "Voice", "Talk to Ola with your headset mic and hear the answer.", C_ACCENT2 },
-        { "Internet research", "Ola looks things up online and sums them up for you.", C_ACCENT1 },
-        { "PS4 controls", "System info, open/close games, GoldHEN plugins, fan and power settings.", C_GOOD },
-        { "Ola Pro", "The big Qwen3.5-9B brain on the PS4's GPU, in its own app.", C_WARN },
+        { "Web research", "Searches the internet and reads pages, then tells you where the answer came from.", C_ACCENT2 },
+        { "PS4 tools", "System info, games, files, fan, GoldHEN plugins and cheats, update blocking, save backups.", C_GOOD },
+        { "Asks first", "Nothing on your PS4 changes until you choose Allow on the screen.", C_WARN },
+        { "Voice", "Hold Square to talk; L1 opens hands-free voice mode with spoken answers.", C_ACCENT1 },
     };
-    int yy = y + 140;
-    for (auto &it : items) {
-        G.round_rect(x, yy, w, 120, 26, C_CARD);
-        G.round_outline(x, yy, w, 120, 26, 2, C_CARD_EDGE);
-        G.circle(x + 50, yy + 60, 14, it.dot);
-        G.text(x + 90, yy + 18, it.title, 34, C_TEXT, true);
-        G.text(x + 90, yy + 66, it.desc, 26, C_MUTED);
-        yy += 140;
+    int yy = y + 330;
+    for (int i = 0; i < 4; i++) {
+        int cx = x + (i % 2) * (w / 2 + 10), cw = w / 2 - 10;
+        int cy = yy + (i / 2) * 150;
+        G.round_rect(cx, cy, cw, 134, 26, C_CARD);
+        G.round_outline(cx, cy, cw, 134, 26, 2, C_CARD_EDGE);
+        G.circle(cx + 44, cy + 44, 12, items[i].dot);
+        G.text(cx + 76, cy + 22, items[i].title, 32, C_TEXT, true);
+        auto lines = G.wrap(items[i].desc, 24, cw - 110);
+        for (size_t k = 0; k < lines.size() && k < 2; k++) G.text(cx + 76, cy + 70 + (int)k * 30, lines[k], 24, C_MUTED);
     }
+}
+
+static void draw_pro_confirm()
+{
+    int w = 980, h = 330, x = (Gfx::W - w) / 2, y = 330;
+    G.rect(0, 0, Gfx::W, Gfx::H, rgba(0x05060F, 170));
+    G.round_rect(x, y, w, h, 36, rgba(0x10132A));
+    G.round_outline(x, y, w, h, 36, 2, C_ACCENT1);
+    G.text(x + 50, y + 40, "Close your game and open Ola Pro?", 40, C_TEXT, true);
+    G.text(x + 50, y + 108, "Anything you haven't saved in the game is lost.", 28, C_MUTED);
+    G.text(x + 50, y + 148, "To come back, open Ola Pro or your game from the home screen.", 28, C_MUTED);
+    int hx = x + 50;
+    G.round_rect_grad(hx, y + 222, 300, 64, 32, C_ACCENT1, C_ACCENT2);
+    G.button_icon(hx + 40, y + 254, 18, 'x');
+    G.text(hx + 72, y + 236, "Switch now", 30, C_TEXT, true);
+    G.round_rect(hx + 330, y + 222, 240, 64, 32, rgba(0xFFFFFF, 26));
+    G.button_icon(hx + 370, y + 254, 18, 'o');
+    G.text(hx + 402, y + 236, "Cancel", 30, C_TEXT);
 }
 
 static void draw_header()
@@ -415,7 +457,14 @@ static void draw()
         G.no_clip();
     }
 
-    draw_input_bar();
+    if (tab != TAB_PS4) draw_input_bar();
+    else {
+        int hx = CHAT_X, hy = 1020;
+        draw_hint(hx, hy, 'x', "Switch to Ola Pro");
+        draw_pill_hint(hx, hy, "L1 R1", "Switch tab");
+        draw_hint(hx, hy, 'o', "Hold to quit");
+    }
+    if (pro_confirm) draw_pro_confirm();
     if (kb_open) draw_keyboard();
     if (quick_open) draw_quick();
 
@@ -472,7 +521,7 @@ static bool handle_input()
     bool changed = pressed != 0;
 
     // hold Circle for 2 s to quit (only when nothing is open)
-    if ((b & ORBIS_PAD_BUTTON_CIRCLE) && !kb_open && !quick_open && !g_ai.busy()) {
+    if ((b & ORBIS_PAD_BUTTON_CIRCLE) && !kb_open && !quick_open && !pro_confirm && !g_ai.busy()) {
         if (!circle_since) circle_since = t;
         else if (t - circle_since > 2000000) sceSystemServiceLoadExec("exit", nullptr);
     } else circle_since = 0;
@@ -501,9 +550,29 @@ static bool handle_input()
         return changed;
     }
 
+    if (pro_confirm) {
+        if (pressed & ORBIS_PAD_BUTTON_CIRCLE) { pro_confirm = false; prev_buttons = b; return true; }
+        if (pressed & ORBIS_PAD_BUTTON_CROSS) {
+            pro_confirm = false;
+            std::string msg;
+            if (!pro_installed()) {
+                show_toast("Installing Ola Pro… (about a minute)");
+                draw();
+                int r = pro_install(msg);
+                if (r != 0) { show_toast(msg); prev_buttons = read_buttons(); return true; }
+            }
+            show_toast("Opening Ola Pro…");
+            draw();
+            if (pro_launch(msg) < 0) show_toast(msg);
+            prev_buttons = read_buttons();
+            return true;
+        }
+        prev_buttons = b;
+        return changed;
+    }
     if (pressed & ORBIS_PAD_BUTTON_L1) tab = (tab + 2) % 3;
     if (pressed & ORBIS_PAD_BUTTON_R1) tab = (tab + 1) % 3;
-    if (pressed & ORBIS_PAD_BUTTON_CROSS) { if (tab == TAB_PS4) show_toast("PS4 controls are coming in a later update"); else { kb_open = true; kb_row = 1; kb_col = 0; } }
+    if (pressed & ORBIS_PAD_BUTTON_CROSS) { if (tab == TAB_PS4) pro_confirm = true; else { kb_open = true; kb_row = 1; kb_col = 0; } }
     if (pressed & ORBIS_PAD_BUTTON_TRIANGLE) { if (tab != TAB_PS4) { quick_open = true; quick_sel = 0; } }
     if ((pressed & ORBIS_PAD_BUTTON_SQUARE) && tab == TAB_GAME) send(QUICK_GAME[0]);
     if ((pressed & ORBIS_PAD_BUTTON_CIRCLE) && g_ai.busy()) g_ai.cancel();

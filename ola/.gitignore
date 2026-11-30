@@ -6,3 +6,5 @@ eboot.bin
 pkg.gp4
 *.pkg
 models/
+third_party/libjbc/
+pro/

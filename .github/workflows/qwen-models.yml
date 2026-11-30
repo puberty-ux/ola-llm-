@@ -1,0 +1,91 @@
+# Makes the Qwen3.5-9B (and voice) model files for Ola Pro downloadable from this repository.
+#
+# The files come from Garlic LLM's all-in-one package on Hugging Face (GPL-3.0 app; Qwen3.5-9B Apache-2.0,
+# Parakeet CC-BY-4.0, Nemotron ASR NVIDIA Open Model License, Chatterbox MIT). GitHub only takes release
+# files under 2 GiB, so each model file is split into parts; Ola Pro joins them on the console
+# (or you copy the parts over FTP and Ola joins them).
+name: Qwen models for Ola Pro
+
+on:
+  workflow_dispatch:
+  push:
+    paths: [".github/workflows/qwen-models.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  models:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      PKG_URL: https://huggingface.co/garlic-llm/garlic-llm-ps4/resolve/main/Garlic-LLM-1.19.pkg
+      PKG_SHA256: 6a774c8532d6b1c1ea08bfde0fa91ea83e12643e24776a80b057df40e94ebc69
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker image prune --all --force >/dev/null || true
+          df -h / /mnt
+
+      - name: Download OpenOrbis toolchain (PkgTool)
+        run: |
+          curl -sL https://github.com/illusion0001/OpenOrbis-PS4-Toolchain/releases/latest/download/toolchain.tar.gz | tar xz -C ./
+          echo "OO_PS4_TOOLCHAIN=$GITHUB_WORKSPACE/OpenOrbis/PS4Toolchain" >> $GITHUB_ENV
+
+      - name: Download Garlic LLM package (5.7 GB)
+        run: |
+          mkdir -p work
+          curl -sSL --retry 5 -o work/garlic.pkg "$PKG_URL"
+          ls -la work/garlic.pkg
+          echo "$PKG_SHA256  work/garlic.pkg" | sha256sum -c -
+
+      - name: Extract the model files
+        run: |
+          docker run --rm -e DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 \
+            -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE/work" ubuntu:20.04 \
+            bash -c "apt-get update -qq && apt-get install -y -qq libssl1.1 >/dev/null && \
+                     $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core pkg_listfiles --passcode fake garlic.pkg && \
+                     $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core pkg_extract --passcode fake garlic.pkg x"
+          sudo chown -R $(id -u):$(id -g) work
+          rm work/garlic.pkg
+          find work/x -maxdepth 3 | head -80
+          ls -la work/x/Image0/models 2>/dev/null || find work/x -name "*.bin" -size +10M
+
+      - name: Split into parts under 2 GiB
+        run: |
+          M=$(dirname "$(find work/x -name 'qwen3.5-9b-q4s.bin' | head -1)")
+          test -n "$M"
+          mkdir -p out
+          cd "$M"
+          : > "$GITHUB_WORKSPACE/out/models.txt"
+          for f in *.bin; do
+            size=$(stat -c %s "$f"); sum=$(sha256sum "$f" | cut -d' ' -f1)
+            split -b 1900M -d -a 1 "$f" "$GITHUB_WORKSPACE/out/$f.part"
+            parts=$(ls "$GITHUB_WORKSPACE/out/$f".part* | wc -l)
+            echo "$f $size $sum $parts" >> "$GITHUB_WORKSPACE/out/models.txt"
+            rm "$f"
+          done
+          cd "$GITHUB_WORKSPACE/out"
+          sha256sum *.part* > parts.sha256
+          cat models.txt; ls -la
+
+      - name: Publish release qwen-models
+        run: |
+          cd out
+          cat > notes.md <<'EOF'
+          Model files for **Ola Pro** (Qwen3.5-9B on the PS4 GPU, plus speech to text and text to speech).
+
+          Ola Pro downloads and joins these itself. To copy them yourself instead, put all the `.part` files in
+          `/data/ola/models/` on the PS4 over FTP; Ola Pro joins them when it starts.
+
+          From [Garlic LLM 1.19](https://huggingface.co/garlic-llm/garlic-llm-ps4) by Leonardo Alegría (GPL-3.0).
+          Qwen3.5-9B: Apache-2.0 (Qwen). Parakeet TDT 0.6B v3: CC-BY-4.0 (NVIDIA). Nemotron ASR: NVIDIA Open Model
+          License. Chatterbox: MIT (Resemble AI).
+          EOF
+          gh release delete qwen-models -y --cleanup-tag || true
+          gh release create qwen-models *.part* models.txt parts.sha256 --target "$GITHUB_SHA" \
+            -t "Qwen3.5-9B model files for Ola Pro" -F notes.md

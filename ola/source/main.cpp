@@ -530,6 +530,19 @@ int main()
                 dirty = true;
             }
         }
+#ifdef OLA_AUTOTEST
+        // Emulator test (shadPS4 in CI): ask a chat question, then a screenshot question, unattended.
+        {
+            static int step = 0;
+            if (step == 0 && g_ai.ready()) { tab = TAB_CHAT; send("What are GoldHEN plugins?"); step = 1; dirty = true; }
+            else if (step == 1 && stream_tab < 0) { tab = TAB_GAME; send("What should I do next?"); step = 2; dirty = true; }
+            else if (step == 2 && stream_tab < 0) {
+                FILE *f = fopen("/data/ola/autotest_done.txt", "w");
+                if (f) { fputs("done\n", f); fclose(f); }
+                step = 3;
+            }
+        }
+#endif
         std::string st = g_ai.status();
         if (st != last_status) { last_status = st; dirty = true; }
 

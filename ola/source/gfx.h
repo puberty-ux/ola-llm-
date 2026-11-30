@@ -2,6 +2,7 @@
 // Draws into a normal-memory back buffer (fast to blend), then copies the finished frame
 // into a VideoOut framebuffer (write-combined memory: fast to write, slow to read).
 // Screen setup follows Payload Guest (a working PS4 mini app) and the OpenOrbis samples.
+// Text uses stb_truetype (built in), so it works the same on the console, in shadPS4 and on a PC.
 #pragma once
 #include <cstdint>
 #include <string>
@@ -56,7 +57,7 @@ private:
     int64_t flip_count_ = 0;
     int64_t last_flip_[2] = { -1, -1 };
     void *flip_queue_ = nullptr;
-    void *ft_lib_ = nullptr, *ft_face_ = nullptr;
-    int ft_size_ = 0;
+    std::vector<uint8_t> font_data_;
+    void *font_ = nullptr;          // stbtt_fontinfo
     std::unordered_map<uint64_t, Glyph> cache_;
 };

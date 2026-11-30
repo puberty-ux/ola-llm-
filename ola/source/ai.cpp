@@ -117,6 +117,7 @@ Screenshot find_newest_screenshot()
     scan(PHOTO_DIR, "", 0, s);
     struct stat st;
     if (s.path.empty() && stat("/data/ola/test.jpg", &st) == 0) { s.path = "/data/ola/test.jpg"; s.mtime = st.st_mtime; }
+    if (s.path.empty() && stat("/app0/test/test.jpg", &st) == 0) { s.path = "/app0/test/test.jpg"; s.mtime = st.st_mtime; }  // emulator test image
     return s;
 }
 
@@ -271,8 +272,12 @@ static void make_thumb(const mtmd_bitmap *bm)
     thumb.swap(t); thumb_w = tw; thumb_h = th; thumb_ok = true;
 }
 
+static double secs_now() { return (double)sceKernelGetProcessTime() / 1e6; }
+
 static void run_job(const Request &r)
 {
+    double t_start = secs_now();
+    if (g_log) { fprintf(g_log, "\n[ola] question (%s%s): %s\n", r.mode == Mode::Game ? "game" : "chat", r.image_path.empty() ? "" : " + screenshot", r.question.c_str()); fflush(g_log); }
     llama_memory_clear(llama_get_memory(lctx), true);
     bool want_image = !r.image_path.empty() && mctx;
     std::string prompt = build_prompt(r, want_image);
@@ -299,11 +304,17 @@ static void run_job(const Request &r)
             int k = std::min(256, n - i);
             if (llama_decode(lctx, llama_batch_get_one(toks.data() + i, k)) != 0) { emit("Something went wrong."); return; }
         }
+        n_past = n;
     }
+
+    double t_read = secs_now();
+    if (g_log) { fprintf(g_log, "[ola] read the question%s in %.1f s (%d tokens)\n", want_image ? " and screenshot" : "", t_read - t_start, (int)n_past); fflush(g_log); }
 
     llama_sampler *smpl = llama_sampler_chain_init(llama_sampler_chain_default_params());
     llama_sampler_chain_add(smpl, llama_sampler_init_penalties(llama_vocab_n_tokens(vocab), 64, 1.1f, 0.0f, 0.0f));
     llama_sampler_chain_add(smpl, llama_sampler_init_greedy());
+    int n_written = 0;
+    std::string full;
     int max_new = r.mode == Mode::Game ? 160 : 300;
     std::string pending;   // holds partial UTF-8 sequences until complete
     for (int i = 0; i < max_new && !cancel_flag; i++) {
@@ -311,7 +322,9 @@ static void run_job(const Request &r)
         if (llama_vocab_is_eog(vocab, t)) break;
         char buf[256];
         int m = llama_token_to_piece(vocab, t, buf, sizeof(buf), 0, false);
+        n_written++;
         if (m > 0) {
+            full.append(buf, m);
             pending.append(buf, m);
             // emit only complete UTF-8 characters
             size_t cut = pending.size();
@@ -328,6 +341,8 @@ static void run_job(const Request &r)
         if (llama_decode(lctx, llama_batch_get_one(&t, 1)) != 0) break;
     }
     llama_sampler_free(smpl);
+    double t_end = secs_now();
+    if (g_log) { fprintf(g_log, "[ola] wrote %d tokens in %.1f s (%.1f tokens/s)\n[ola] answer: %s\n", n_written, t_end - t_read, t_end > t_read ? n_written / (t_end - t_read) : 0.0, full.c_str()); fflush(g_log); }
 }
 
 static void worker()

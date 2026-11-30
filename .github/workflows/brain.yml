@@ -141,3 +141,55 @@ jobs:
           gh release delete ola -y --cleanup-tag || true
           gh release create ola out/Ola-full.pkg out/Ola.pkg --target "$GITHUB_SHA" -t "Ola (latest build)" \
             -n "Ola, the AI assistant that opens over your paused game. First install: Ola-full.pkg (AI models included, ~670 MB). Updates: Ola.pkg (app only, ~11 MB) - it keeps working with the models from the full install only if you also copied them to /data/ola/models, so install Ola-full.pkg again when unsure. Built from ${GITHUB_SHA::8}."
+
+      # ---- emulator test: run Ola in shadPS4 (software Vulkan, virtual screen) with the auto-test build ----
+      - name: Emulator test (shadPS4)
+        continue-on-error: true
+        timeout-minutes: 40
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -x
+          sudo apt-get install -y -qq mesa-vulkan-drivers libvulkan1 vulkan-tools xvfb imagemagick libfuse2 python3-pil >/dev/null
+          # auto-test build of Ola (asks a chat question, then a screenshot question, by itself)
+          rm -f ola/eboot.bin
+          make -C ola eboot.bin INTDIR=build-emu EXTRA=-DOLA_AUTOTEST 2>&1 | tail -3
+          G=$GITHUB_WORKSPACE/ola-game
+          mkdir -p $G/test emu
+          cp -r ola/eboot.bin ola/sce_sys ola/sce_module ola/assets ola/models $G/
+          python3 tools/make_test_screenshot.py $G/test/test.jpg
+          ls -la $G $G/sce_sys
+          # shadPS4 (latest release)
+          gh release view -R shadps4-emu/shadPS4 --json tagName,assets --jq '.tagName, .assets[].name'
+          gh release download -R shadps4-emu/shadPS4 --pattern '*inux*' -D emu/dl
+          cd emu/dl && for z in *.zip; do [ -f "$z" ] && unzip -o -q "$z"; done; cd ../..
+          APP=$(find emu/dl -iname '*.AppImage' | head -1)
+          echo "AppImage: $APP"
+          chmod +x "$APP"
+          (cd emu && "../$APP" --appimage-extract >/dev/null)
+          EMU=$GITHUB_WORKSPACE/emu/squashfs-root/AppRun
+          export VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
+          echo "Vulkan ICD: $VK_ICD_FILENAMES"
+          Xvfb :99 -screen 0 1920x1080x24 >/dev/null 2>&1 &
+          export DISPLAY=:99
+          sleep 2
+          vulkaninfo --summary 2>&1 | head -20 || true
+          "$EMU" --help 2>&1 | head -40 || true
+          "$EMU" -g "$G/eboot.bin" > emu/run.log 2>&1 &
+          EMU_PID=$!
+          for i in $(seq 1 30); do
+            sleep 60
+            import -window root emu/shot_$(printf %02d $i).png || true
+            if ! kill -0 $EMU_PID 2>/dev/null; then echo "emulator exited after $i min"; break; fi
+            if find ~ /tmp $GITHUB_WORKSPACE -name autotest_done.txt 2>/dev/null | grep -q .; then echo "autotest finished after $i min"; sleep 5; import -window root emu/shot_final.png; break; fi
+          done
+          kill $EMU_PID 2>/dev/null || true
+          sleep 3
+          # collect logs
+          find ~ /tmp $GITHUB_WORKSPACE \( -name 'shad_log.txt' -o -name 'ola_log.txt' -o -name 'autotest_done.txt' \) 2>/dev/null | while read f; do cp "$f" "emu/$(basename $(dirname "$f"))_$(basename "$f")"; done
+          tail -c 3000 emu/run.log || true
+          ls -la emu
+          cd emu
+          gh release delete emu -y --cleanup-tag || true
+          gh release create emu shot_*.png *.txt run.log --target "$GITHUB_SHA" -t "Emulator test (shadPS4)" \
+            -n "Screenshots and logs from running the auto-test build of Ola in shadPS4 with software Vulkan. Built from ${GITHUB_SHA::8}."

@@ -7,22 +7,27 @@
 #include <orbis/libkernel.h>
 #include <orbis/VideoOut.h>
 #include <orbis/GnmDriver.h>
-#include <orbis/Sysmodule.h>
-#include <ft2build.h>
-#include FT_FREETYPE_H
-#include <proto-include.h>   // declares the FreeType functions Sony's libSceFreeType exports
+#include <cstdio>
+#define STB_TRUETYPE_IMPLEMENTATION
+#define STBTT_STATIC
+#include "third_party/stb_truetype.h"
 
 static const size_t FB_BYTES = (size_t)Gfx::W * Gfx::H * 4;
 
 bool Gfx::init(const char *font_path)
 {
-    sceSysmoduleLoadModule(ORBIS_SYSMODULE_FREETYPE_OL);
-    FT_Library lib;
-    if (FT_Init_FreeType(&lib) != 0) return false;
-    ft_lib_ = lib;
-    FT_Face face;
-    if (FT_New_Face(lib, font_path, 0, &face) != 0) return false;
-    ft_face_ = face;
+    FILE *ff = fopen(font_path, "rb");
+    if (!ff) return false;
+    fseek(ff, 0, SEEK_END);
+    long fsz = ftell(ff);
+    fseek(ff, 0, SEEK_SET);
+    font_data_.resize(fsz > 0 ? (size_t)fsz : 0);
+    size_t got = fsz > 0 ? fread(font_data_.data(), 1, (size_t)fsz, ff) : 0;
+    fclose(ff);
+    if (got != font_data_.size() || got == 0) return false;
+    stbtt_fontinfo *fi = new stbtt_fontinfo;
+    if (!stbtt_InitFont(fi, font_data_.data(), stbtt_GetFontOffsetForIndex(font_data_.data(), 0))) return false;
+    font_ = fi;
 
     video_ = sceVideoOutOpen(ORBIS_VIDEO_USER_MAIN, ORBIS_VIDEO_OUT_BUS_MAIN, 0, 0);
     if (video_ < 0) return false;
@@ -221,16 +226,19 @@ const Gfx::Glyph &Gfx::glyph(uint32_t cp, int size)
     auto it = cache_.find(key);
     if (it != cache_.end()) return it->second;
     Glyph g;
-    FT_Face face = (FT_Face)ft_face_;
-    if (ft_size_ != size) { FT_Set_Pixel_Sizes(face, 0, size); ft_size_ = size; }
-    if (FT_Load_Char(face, cp, FT_LOAD_RENDER) == 0) {
-        FT_GlyphSlot sl = face->glyph;
-        g.w = sl->bitmap.width; g.h = sl->bitmap.rows;
-        g.left = sl->bitmap_left; g.top = sl->bitmap_top;
-        g.adv = (int)(sl->advance.x >> 6);
+    stbtt_fontinfo *fi = (stbtt_fontinfo *)font_;
+    float scale = stbtt_ScaleForMappingEmToPixels(fi, (float)size);   // same as FreeType's pixel size
+    int adv = 0, lsb = 0;
+    stbtt_GetCodepointHMetrics(fi, (int)cp, &adv, &lsb);
+    g.adv = (int)(adv * scale + 0.5f);
+    int x0, y0, x1, y1;
+    stbtt_GetCodepointBitmapBox(fi, (int)cp, scale, scale, &x0, &y0, &x1, &y1);
+    g.w = x1 - x0; g.h = y1 - y0;
+    g.left = x0; g.top = -y0;
+    if (g.w > 0 && g.h > 0) {
         g.bmp.resize((size_t)g.w * g.h);
-        for (int r = 0; r < g.h; r++) memcpy(&g.bmp[(size_t)r * g.w], sl->bitmap.buffer + r * sl->bitmap.pitch, g.w);
-    }
+        stbtt_MakeCodepointBitmap(fi, g.bmp.data(), g.w, g.h, g.w, scale, scale, (int)cp);
+    } else { g.w = g.h = 0; }
     return cache_.emplace(key, std::move(g)).first->second;
 }
 

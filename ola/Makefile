@@ -27,7 +27,7 @@ COMMON      := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -c -O2 -Wa
                -D__PS4__=1 -D__ORBIS__=1 -D_BSD_SOURCE -D_DEFAULT_SOURCE -D_GNU_SOURCE -isystem ../brain/compat_include \
                -include $(SHARED)/ps4_compat.h
 CFLAGS      := $(COMMON)
-CXXFLAGS    := -nostdinc++ -isystem $(TOOLCHAIN)/include/c++/v1 $(COMMON) -std=c++17 -fexceptions -fcxx-exceptions \
+CXXFLAGS    := $(EXTRA) -nostdinc++ -isystem $(TOOLCHAIN)/include/c++/v1 $(COMMON) -std=c++17 -fexceptions -fcxx-exceptions \
                -I$(LLAMA_SRC)/include -I$(LLAMA_SRC)/ggml/include -I$(LLAMA_SRC)/tools/mtmd
 
 LLAMA_LIBS  := $(shell find $(LLAMA_BUILD) -name 'libmtmd.a' | head -1) \
@@ -37,7 +37,7 @@ LLAMA_LIBS  := $(shell find $(LLAMA_BUILD) -name 'libmtmd.a' | head -1) \
                $(shell find $(LLAMA_BUILD) -name 'libggml-base.a' | head -1) \
                $(shell find $(LLAMA_BUILD) -name 'libvendor-hash.a' | head -1)
 
-LIBS        := -lc -lkernel -lc++ -lSceSystemService -lSceVideoOut -lSceGnmDriver -lSceSysmodule -lSceFreeType \
+LIBS        := -lc -lkernel -lc++ -lSceSystemService -lSceVideoOut -lSceGnmDriver \
                -lScePad -lSceUserService
 LDFLAGS     := -m elf_x86_64 -pie --script $(TOOLCHAIN)/link.x --eh-frame-hdr -L$(TOOLCHAIN)/lib
 
@@ -48,7 +48,7 @@ all: $(CONTENT_ID).pkg
 $(INTDIR):
 	mkdir -p $(INTDIR)
 
-$(INTDIR)/%.o: source/%.cpp source/gfx.h source/ai.h | $(INTDIR)
+$(INTDIR)/%.o: source/%.cpp source/gfx.h source/ai.h source/third_party/stb_truetype.h | $(INTDIR)
 	$(CXX) $(CXXFLAGS) -o $@ $<
 
 $(INTDIR)/%.o: $(SHARED)/%.c | $(INTDIR)

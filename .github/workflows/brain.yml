@@ -134,6 +134,11 @@ jobs:
           git init -q ola/third_party/whisper
           git -C ola/third_party/whisper fetch -q --depth 1 https://github.com/ggml-org/whisper.cpp b028db2ee0a4cba654c1699b0f5400d515227365
           git -C ola/third_party/whisper checkout -q FETCH_HEAD
+          # Whisper reserves its logits for 448 tokens up front (93 MB of system memory); a few are enough, the
+          # vector grows if needed.
+          sed -i 's/state->logits.reserve(ctx->vocab.n_vocab \* ctx->model.hparams.n_text_ctx);/state->logits.reserve(ctx->vocab.n_vocab * 4);/' \
+            ola/third_party/whisper/src/whisper.cpp
+          grep -q "state->logits.reserve(ctx->vocab.n_vocab \* 4);" ola/third_party/whisper/src/whisper.cpp
           # Ola carries Ola Pro (built by pro.yml) and installs it on the first switch
           mkdir -p ola/pro
           gh release download ola-pro -p OlaPro.pkg -D ola/pro --clobber || echo "No Ola Pro build yet: Ola is built without it"

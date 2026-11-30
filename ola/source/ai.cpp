@@ -27,8 +27,12 @@ static void log_memory(const char *when)
     if (!f) return;
     uint64_t size = 0, used = 0, blocks = 0, fb = 0;
     ola_arena_stats(&size, &used, &blocks, &fb);
-    fprintf(f, "[ola] memory %s: fast pool %llu MiB, used %llu MiB in %llu blocks, %llu MiB in normal memory\n", when,
-            (unsigned long long)(size >> 20), (unsigned long long)(used >> 20), (unsigned long long)blocks, (unsigned long long)(fb >> 20));
+    size_t flex = 0;
+    sceKernelAvailableFlexibleMemorySize(&flex);
+    fprintf(f, "[ola] memory %s: fast pool %llu MiB, used %llu MiB in %llu blocks, %llu MiB in normal memory; "
+               "system memory still free %llu MiB\n", when,
+            (unsigned long long)(size >> 20), (unsigned long long)(used >> 20), (unsigned long long)blocks,
+            (unsigned long long)(fb >> 20), (unsigned long long)(flex >> 20));
     fflush(f);
 }
 

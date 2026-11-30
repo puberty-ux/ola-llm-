@@ -115,8 +115,13 @@ static void transcribe_main(std::vector<float> audio)
     std::string path = model_path();
     whisper_context_params cp = whisper_context_default_params();
     cp.use_gpu = false;
-    whisper_context *ctx = path.empty() ? nullptr : whisper_init_from_file_with_params(path.c_str(), cp);
-    if (!ctx) e = "The speech model is missing (ggml-tiny-q5_1.bin)";
+    size_t flex0 = 0;
+    sceKernelAvailableFlexibleMemorySize(&flex0);
+    log_line("[ola] voice: system memory free before speech to text %llu MiB", (unsigned long long)(flex0 >> 20));
+    whisper_context *ctx = nullptr;
+    if (flex0 < (48u << 20)) e = "Not enough free memory for voice right now";
+    else ctx = path.empty() ? nullptr : whisper_init_from_file_with_params(path.c_str(), cp);
+    if (!ctx && e.empty()) e = "The speech model is missing (ggml-tiny-q5_1.bin)";
     else {
         whisper_full_params p = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
         p.n_threads = 5;
@@ -142,6 +147,9 @@ static void transcribe_main(std::vector<float> audio)
     while (!text.empty() && (text.back() == ' ' || text.back() == '\n')) text.pop_back();
     if (!text.empty() && (text[0] == '[' || text[0] == '(') && (text.back() == ']' || text.back() == ')') && text.size() < 40) text.clear();
     double t1 = (double)sceKernelGetProcessTime() / 1e6;
+    size_t flex = 0;
+    sceKernelAvailableFlexibleMemorySize(&flex);
+    log_line("[ola] voice: system memory still free %llu MiB", (unsigned long long)(flex >> 20));
     log_line("[ola] voice: %.1f s of audio -> \"%s\" in %.1f s %s", audio.size() / (double)RATE, text.c_str(), t1 - t0, e.c_str());
     std::lock_guard<std::mutex> l(mu);
     res_text = text;

@@ -10,6 +10,7 @@
 #include <orbis/Sysmodule.h>
 #include <ft2build.h>
 #include FT_FREETYPE_H
+#include <proto-include.h>   // declares the FreeType functions Sony's libSceFreeType exports
 
 static const size_t FB_BYTES = (size_t)Gfx::W * Gfx::H * 4;
 

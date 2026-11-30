@@ -56,6 +56,12 @@ jobs:
           sed -i 's/^void \* ggml_aligned_malloc(size_t size) {/void * ggml_aligned_malloc_sys(size_t size) {/' llama.cpp/ggml/src/ggml.c
           sed -i 's/^void ggml_aligned_free(void \* ptr, size_t size) {/void ggml_aligned_free_sys(void * ptr, size_t size) {/' llama.cpp/ggml/src/ggml.c
           grep -c "ggml_aligned_malloc_sys(size_t size) {\|ggml_aligned_free_sys(void \* ptr, size_t size) {" llama.cpp/ggml/src/ggml.c | grep -q 2
+          # The CPU backend's work buffer (up to ~200 MB for long prompts, ~90 MB for Whisper) goes there too,
+          # instead of system memory (which a mini app shares with the paused game and swaps when it runs low).
+          sed -i -e 's/delete\[\] cpu_ctx->work_data;/ggml_aligned_free(cpu_ctx->work_data, cpu_ctx->work_size);/' \
+                 -e 's/cpu_ctx->work_data = new uint8_t\[cplan.work_size\];/cpu_ctx->work_data = (uint8_t *) ggml_aligned_malloc(cplan.work_size);/' \
+                 llama.cpp/ggml/src/ggml-cpu/ggml-cpu.cpp
+          grep -c "ggml_aligned_free(cpu_ctx->work_data, cpu_ctx->work_size)\|ggml_aligned_malloc(cplan.work_size)" llama.cpp/ggml/src/ggml-cpu/ggml-cpu.cpp | grep -q 3
 
       - name: Build llama.cpp static libraries
         run: |

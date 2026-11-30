@@ -18,6 +18,19 @@
 #include "mtmd-helper.h"
 
 extern "C" uint64_t ola_arena_init(uint64_t max_mib, uint64_t keep_mib);
+extern "C" void ola_arena_stats(uint64_t *size, uint64_t *used, uint64_t *blocks, uint64_t *fallback);
+
+static FILE *g_log_early();
+static void log_memory(const char *when)
+{
+    FILE *f = g_log_early();
+    if (!f) return;
+    uint64_t size = 0, used = 0, blocks = 0, fb = 0;
+    ola_arena_stats(&size, &used, &blocks, &fb);
+    fprintf(f, "[ola] memory %s: fast pool %llu MiB, used %llu MiB in %llu blocks, %llu MiB in normal memory\n", when,
+            (unsigned long long)(size >> 20), (unsigned long long)(used >> 20), (unsigned long long)blocks, (unsigned long long)(fb >> 20));
+    fflush(f);
+}
 
 Ai g_ai;
 
@@ -44,6 +57,7 @@ static llama_context *lctx = nullptr;
 static mtmd_context *mctx = nullptr;
 static const llama_vocab *vocab = nullptr;
 static FILE *g_log = nullptr;
+static FILE *g_log_early() { return g_log; }
 
 static void set_status(const std::string &s) { std::lock_guard<std::mutex> l(mu); st_status = s; }
 static void emit(const std::string &s) { std::lock_guard<std::mutex> l(mu); out_buf += s; }
@@ -238,7 +252,11 @@ static bool load_models()
     std::string mp = find_gguf(false), vp = find_gguf(true);
     if (mp.empty()) { set_status("No AI model found"); return false; }
     set_status("Loading AI…");
+#ifdef OLA_AUTOTEST
+    ola_arena_init(2048, 32);     // shadPS4 gives 4.5 GiB fast memory but little normal memory
+#else
     ola_arena_init(768, 32);
+#endif
 
     llama_model_params p = llama_model_default_params();
     p.n_gpu_layers = 0;
@@ -255,6 +273,7 @@ static bool load_models()
     cp.n_threads_batch = THREADS;
     lctx = llama_init_from_model(model, cp);
     if (!lctx) { set_status("AI context failed"); return false; }
+    log_memory("after AI load");
 
     if (!vp.empty()) {
         set_status("Loading vision…");
@@ -265,6 +284,7 @@ static bool load_models()
         v.warmup = false;
         v.image_max_tokens = IMAGE_MAX_TOKENS;
         mctx = mtmd_init_from_file(vp.c_str(), model, v);
+        log_memory("after vision load");
     }
     // friendly label from the model description, e.g. "qwen35 0.8B Q4_K - Medium" -> "0.8B"
     char desc[128];
@@ -364,6 +384,7 @@ static void run_job(const Request &r)
     llama_sampler_free(smpl);
     double t_end = secs_now();
     if (g_log) { fprintf(g_log, "[ola] wrote %d tokens in %.1f s (%.1f tokens/s)\n[ola] answer: %s\n", n_written, t_end - t_read, t_end > t_read ? n_written / (t_end - t_read) : 0.0, full.c_str()); fflush(g_log); }
+    log_memory("after answer");
 }
 
 static void worker()

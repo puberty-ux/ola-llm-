@@ -12,6 +12,9 @@ SHARED      := ../brain/source
 LIBMODULES  := $(wildcard sce_module/*)
 ABOUT       := $(wildcard sce_sys/about/right.sprx)
 ASSETS      := assets/fonts/NotoSans-Regular.ttf
+ifeq ($(WITH_MODELS),1)
+ASSETS      += $(wildcard assets/models/*.gguf)
+endif
 
 CC          := clang
 CXX         := clang++

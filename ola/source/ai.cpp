@@ -57,10 +57,11 @@ static void log_cb(enum ggml_log_level level, const char *text, void *)
 
 static std::string lower(std::string s) { std::transform(s.begin(), s.end(), s.begin(), ::tolower); return s; }
 
-static std::string find_gguf(bool want_mmproj)
+// Your own files in /data/ola/models win; otherwise use the models packed inside the PKG.
+static std::string find_gguf_in(const std::string &dir, bool want_mmproj)
 {
     std::vector<std::string> names;
-    if (DIR *d = opendir(MODEL_DIR)) {
+    if (DIR *d = opendir(dir.c_str())) {
         while (dirent *e = readdir(d)) {
             std::string n = e->d_name, low = lower(n);
             if (low.size() < 6 || low.substr(low.size() - 5) != ".gguf") continue;
@@ -71,7 +72,13 @@ static std::string find_gguf(bool want_mmproj)
     }
     if (names.empty()) return "";
     std::sort(names.begin(), names.end());
-    return std::string(MODEL_DIR) + "/" + names[0];
+    return dir + "/" + names[0];
+}
+
+static std::string find_gguf(bool want_mmproj)
+{
+    std::string p = find_gguf_in(MODEL_DIR, want_mmproj);
+    return p.empty() ? find_gguf_in("/app0/assets/models", want_mmproj) : p;
 }
 
 // ---- screenshots --------------------------------------------------------------------------------
@@ -207,7 +214,7 @@ static std::string build_prompt(const Request &r, bool with_image)
 static bool load_models()
 {
     std::string mp = find_gguf(false), vp = find_gguf(true);
-    if (mp.empty()) { set_status("No AI model in /data/ola/models"); return false; }
+    if (mp.empty()) { set_status("No AI model found"); return false; }
     set_status("Loading AI…");
     ola_arena_init(768, 32);
 

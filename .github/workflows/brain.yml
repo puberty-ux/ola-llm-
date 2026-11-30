@@ -98,6 +98,23 @@ jobs:
           gh release create brain out/OlaVisionTest.pkg --target "$GITHUB_SHA" -t "Ola Vision Test (latest build)" \
             -n "Runs a small vision AI inside a PS4 mini app on your newest Share screenshot and measures its speed. Put the model and its mmproj .gguf in /data/ola/models first. Built from ${GITHUB_SHA::8}."
 
+      - name: Cache AI models
+        uses: actions/cache@v4
+        with:
+          path: ola/assets/models
+          key: ola-models-qwen35-0.8b-q4km-mmproj-q8-v1
+
+      - name: Get AI models
+        run: |
+          mkdir -p ola/assets/models
+          cd ola/assets/models
+          [ -s Qwen_Qwen3.5-0.8B-Q4_K_M.gguf ] || curl -fL --retry 3 -o Qwen_Qwen3.5-0.8B-Q4_K_M.gguf \
+            https://huggingface.co/bartowski/Qwen_Qwen3.5-0.8B-GGUF/resolve/main/Qwen_Qwen3.5-0.8B-Q4_K_M.gguf
+          [ -s Qwen3.5-0.8B.mmproj-Q8_0.gguf ] || curl -fL --retry 3 -o Qwen3.5-0.8B.mmproj-Q8_0.gguf \
+            https://huggingface.co/mradermacher/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B.mmproj-Q8_0.gguf
+          ls -la
+          sha256sum *.gguf
+
       - name: Build Ola
         run: |
           mkdir -p ola/sce_module ola/sce_sys/about
@@ -110,12 +127,18 @@ jobs:
           docker run --rm -e DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 \
             -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE/ola" ubuntu:20.04 \
             bash -c "apt-get update -qq && apt-get install -y -qq libssl1.1 >/dev/null && $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core pkg_build pkg.gp4 ."
-          cp ola/*.pkg out/Ola.pkg && ls -la out
+          cp ola/*.pkg out/Ola.pkg && rm -f ola/*.pkg ola/pkg.gp4
+          # same app with the AI models packed inside
+          make -C ola pkg.gp4 WITH_MODELS=1 2>&1 | tail -3
+          docker run --rm -e DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 \
+            -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE/ola" ubuntu:20.04 \
+            bash -c "apt-get update -qq && apt-get install -y -qq libssl1.1 >/dev/null && $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core pkg_build pkg.gp4 ."
+          cp ola/*.pkg out/Ola-full.pkg && ls -la out
 
       - name: Publish Ola
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release delete ola -y --cleanup-tag || true
-          gh release create ola out/Ola.pkg --target "$GITHUB_SHA" -t "Ola (latest build)" \
-            -n "Ola, the AI assistant that opens over your paused game. Put the model and its mmproj .gguf in /data/ola/models first. Built from ${GITHUB_SHA::8}."
+          gh release create ola out/Ola-full.pkg out/Ola.pkg --target "$GITHUB_SHA" -t "Ola (latest build)" \
+            -n "Ola, the AI assistant that opens over your paused game. First install: Ola-full.pkg (AI models included, ~670 MB). Updates: Ola.pkg (app only, ~11 MB) - it keeps working with the models from the full install only if you also copied them to /data/ola/models, so install Ola-full.pkg again when unsure. Built from ${GITHUB_SHA::8}."

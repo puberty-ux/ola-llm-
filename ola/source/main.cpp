@@ -136,10 +136,38 @@ static const int BUBBLE_MAX = 1040, PAD = 28;
 
 struct Laid { std::vector<std::string> lines; int w, h; };
 
+// Small models often write Markdown anyway; show it as clean text.
+static std::string plain(const std::string &in)
+{
+    std::string out;
+    size_t i = 0;
+    bool line_start = true;
+    while (i < in.size()) {
+        if (line_start && in[i] == ' ') { i++; continue; }                               // indent before a bullet
+        if (line_start) {
+            size_t j = i;
+            while (j < in.size() && in[j] == '#') j++;
+            if (j > i && j < in.size() && in[j] == ' ') { i = j + 1; continue; }        // "# Heading"
+            if ((in[i] == '*' || in[i] == '-') && i + 1 < in.size() && in[i + 1] == ' ') {
+                out += "\xE2\x80\xA2 ";                                                // bullet
+                i += 2;
+                while (i < in.size() && in[i] == ' ') i++;
+                line_start = false;
+                continue;
+            }
+        }
+        if (in.compare(i, 2, "**") == 0 || in.compare(i, 2, "__") == 0) { i += 2; continue; }
+        if (in[i] == '`') { i++; continue; }
+        line_start = in[i] == '\n';
+        out += in[i++];
+    }
+    return out;
+}
+
 static Laid lay(const Msg &m)
 {
     Laid L;
-    std::string t = m.text;
+    std::string t = m.user ? m.text : plain(m.text);
     if (!m.user && t.empty()) t = " ";
     L.lines = G.wrap(t, FONT, BUBBLE_MAX - 2 * PAD);
     int tw = 0;
@@ -548,7 +576,12 @@ int main()
 
         uint64_t t = now_us();
         bool animating = stream_tab >= 0 || kb_open || (!toast.empty() && t < toast_until + 100000);
-        if (dirty || (animating && t - last_draw > 50000) || t - last_draw > 1000000) {
+        // while the AI writes, redraw ~8 times a second so the AI keeps most of the CPU
+        uint64_t min_gap = stream_tab >= 0 ? 120000 : 33000;
+        static bool pending = false;
+        pending = pending || dirty;
+        if ((pending && t - last_draw > min_gap) || (animating && t - last_draw > 120000) || t - last_draw > 1000000) {
+            pending = false;
             draw();
             last_draw = t;
         } else {

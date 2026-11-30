@@ -145,10 +145,8 @@ static std::set<std::string> words_of(const std::string &s)
     return w;
 }
 
-static std::string guide_notes(const std::string &title_id, const std::string &question)
+static std::string notes_from(const std::string &path, const std::string &question, size_t max_paras, size_t max_chars)
 {
-    if (title_id.empty()) return "";
-    std::string path = std::string(GUIDE_DIR) + "/" + title_id + ".txt";
     FILE *f = fopen(path.c_str(), "rb");
     if (!f) return "";
     std::string all;
@@ -174,12 +172,31 @@ static std::string guide_notes(const std::string &title_id, const std::string &q
     }
     std::sort(scored.rbegin(), scored.rend());
     std::string notes;
-    for (size_t k = 0; k < scored.size() && k < 2; k++) {
-        if (notes.size() + paras[scored[k].second].size() > 1500) break;
+    for (size_t k = 0; k < scored.size() && k < max_paras; k++) {
+        if (notes.size() + paras[scored[k].second].size() > max_chars) break;
         notes += paras[scored[k].second] + "\n\n";
     }
     return notes;
 }
+
+static std::string guide_notes(const std::string &title_id, const std::string &question)
+{
+    if (title_id.empty()) return "";
+    return notes_from(std::string(GUIDE_DIR) + "/" + title_id + ".txt", question, 2, 1500);
+}
+
+// Built-in PS4 facts (/app0/assets/knowledge/ps4.txt) plus the user's own /data/ola/guides/ps4.txt
+static std::string ps4_notes(const std::string &question)
+{
+    std::string n = notes_from("/data/ola/guides/ps4.txt", question, 2, 1200);
+    n += notes_from("/app0/assets/knowledge/ps4.txt", question, 3, 1800 - std::min<size_t>(n.size(), 1200));
+    return n;
+}
+
+static const char *STYLE =
+    " Write plain sentences: no Markdown, no ** or # symbols; for steps use short lines starting with '-'."
+    " Only state facts you are sure about. If you are not sure, say so instead of guessing."
+    " Don't help with pirating games.";
 
 // ---- prompt -------------------------------------------------------------------------------------------
 static std::string build_prompt(const Request &r, bool with_image)
@@ -191,6 +208,7 @@ static std::string build_prompt(const Request &r, bool with_image)
         sys += game.empty() ? "The player is playing a PS4 game. " : "The player is playing " + game + ". ";
         if (with_image) sys += "They sent a screenshot of their game. Look carefully at objective text, the map, menus, health and enemies. ";
         sys += "Give a short, practical tip (under 80 words). If you are not sure, say so and suggest what to check.";
+        sys += STYLE;
         std::string notes = guide_notes(r.title_id, r.question);
         if (!notes.empty()) sys += "\nUse these notes from the player's game guide when they help:\n" + notes;
     } else {
@@ -198,6 +216,9 @@ static std::string build_prompt(const Request &r, bool with_image)
               "Help with questions about the PS4, games, homebrew and anything else. Explain technical things simply so anyone "
               "can follow. Keep answers under 150 words unless asked for detail. You can't browse the internet or change "
               "settings yet.";
+        sys += STYLE;
+        std::string notes = ps4_notes(r.question);
+        if (!notes.empty()) sys += "\nFacts you can rely on (use them when they answer the question):\n" + notes;
     }
     std::string p = "<|im_start|>system\n" + sys + "<|im_end|>\n";
     size_t start = r.history.size() > 4 ? r.history.size() - 4 : 0;

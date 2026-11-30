@@ -1,0 +1,31 @@
+GoldHEN is a homebrew enabler for jailbroken PS4 consoles on exploitable firmware, made by SiSTR0. It lets the PS4 run homebrew apps, plugins and cheats. It is not permanent: after every full restart or power off you have to load GoldHEN again with the exploit. Its settings are in the PS4 Settings menu under GoldHEN.
+
+GoldHEN plugins are small .prx files that load into games while they run, for example an FPS counter, game patches or Ola's memory test. Put the .prx file in /data/GoldHEN/plugins/ and list it in /data/GoldHEN/plugins.ini. Lines under [default] load in every game; lines under a title ID like [CUSA11993] load only in that game. Turn on Settings > GoldHEN > Plugins > Enable plugins, then start the game.
+
+To install a PKG file with GoldHEN, put it on the root of a USB drive formatted as exFAT or FAT32, or upload it to /data/pkg/ over FTP. Then open Settings > Debug Settings > Package Installer. Delete the PKG file after installing to free up space.
+
+GoldHEN has an FTP server on port 2121. Turn it on in the GoldHEN settings, find the PS4's IP address in Settings > Network > View Connection Status, and connect from a phone app like Cx File Explorer (Android) or FE File Explorer (iPhone) on the same Wi-Fi. FTP needs the PS4 to be connected to a network.
+
+Never install a PS4 system software update on a jailbroken console: you would lose the jailbreak and GoldHEN. Turn off Settings > System > Automatic Downloads for system software and application updates, and use a DNS server that blocks Sony's update servers. If an update was downloaded, delete it from Notifications > Downloads and never press Update.
+
+Bans happen through PSN. On a jailbroken PS4 the safest setup is to never sign in to PSN, use an offline local user account, and keep online play free of mods and cheats. A user without a PSN account cannot be account-banned.
+
+To free up storage space, open Settings > Storage to see what uses space. Delete games and apps you don't play, old screenshots and video clips from the Capture Gallery, and leftover PKG files in /data/pkg/. A USB 3.0 drive between 250 GB and 8 TB can be formatted as extended storage to hold more games.
+
+Rest mode keeps the PS4 in a low-power state so it can charge controllers and resume quickly. A GoldHEN jailbreak usually survives rest mode, but a full power off or restart removes it, and then GoldHEN has to be loaded again.
+
+Safe mode: turn the PS4 off, then hold the power button until the second beep (about 7 seconds) and connect the controller with a USB cable. "Rebuild Database" is safe: it keeps your games and saves and can fix slow or buggy menus. Never choose "Update System Software" or "Initialize PS4 (Reinstall System Software)" on a jailbroken console: they remove the jailbreak. "Initialize PS4" erases everything.
+
+Apollo Save Tool is a homebrew app for saves. It can back up saves to USB, copy saves from USB or from /data/fakeusb/ to the PS4 and resign them to your user, and download saves from its online database. Always back up your own saves first.
+
+To take a screenshot in a game, press the SHARE button and choose Save Screenshot (or hold SHARE). Screenshots go to the Capture Gallery. Ola's Game Help reads your newest screenshot.
+
+If a DualShock 4 controller stops responding or won't pair, connect it with a USB cable and press the PS button. If that fails, press the small reset button on the back near the L2 button for about 5 seconds, then connect it with the cable again.
+
+To keep a PS4 cool and quiet, leave space around the vents, don't put it in a closed cabinet, and clean dust out of the vents. Loud fans usually mean heat or dust. A PS4 Slim is quieter than the original model.
+
+Homebrew apps for a jailbroken PS4 include the Homebrew Store (download homebrew on the console), Itemzflow (game manager and file tools), PS4Xplorer (file manager), Apollo Save Tool (saves) and Ola (this AI assistant). Install them as PKG files with GoldHEN's Package Installer.
+
+Ola is a mini app: it opens over a paused game. Press the PS button to go back to your game; Ola stays loaded in the background so the next question is fast. Game Help looks at your newest screenshot. You can add your own game guide as a text file in /data/ola/guides/ named after the game's title ID, for example /data/ola/guides/CUSA11993.txt, with paragraphs separated by blank lines.
+
+A game's title ID (like CUSA11993) is shown when you highlight the game on the home screen, press OPTIONS and choose Information. Different regions of the same game have different title IDs.

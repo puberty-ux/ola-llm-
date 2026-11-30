@@ -14,6 +14,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#include <stdlib.h>
 #include <orbis/libkernel.h>
 
 void *ggml_aligned_malloc_sys(size_t size);
@@ -65,6 +66,32 @@ void ola_arena_release(void)
     g_base = NULL; g_size = g_used = 0;
 }
 
+/* Last resort when posix_memalign fails (seen in shadPS4 for big blocks): plain malloc, aligned by
+ * hand. These blocks are remembered so ggml_aligned_free can give them back correctly. */
+#define MANUAL_MAX 64
+static void *g_manual_aligned[MANUAL_MAX], *g_manual_raw[MANUAL_MAX];
+
+static void *manual_alloc(size_t size)
+{
+    for (int i = 0; i < MANUAL_MAX; i++) {
+        if (g_manual_aligned[i]) continue;
+        void *raw = malloc(size + 64);
+        if (!raw) return NULL;
+        void *al = (void *)(((uintptr_t)raw + 63) & ~(uintptr_t)63);
+        g_manual_raw[i] = raw;
+        g_manual_aligned[i] = al;
+        return al;
+    }
+    return NULL;
+}
+
+static int manual_free(void *ptr)
+{
+    for (int i = 0; i < MANUAL_MAX; i++)
+        if (g_manual_aligned[i] == ptr) { free(g_manual_raw[i]); g_manual_aligned[i] = g_manual_raw[i] = NULL; return 1; }
+    return 0;
+}
+
 void *ggml_aligned_malloc(size_t size)
 {
     if (g_base && size >= ARENA_MIN_BLOCK) {
@@ -77,6 +104,7 @@ void *ggml_aligned_malloc(size_t size)
         }
     }
     void *p = ggml_aligned_malloc_sys(size);
+    if (!p) p = manual_alloc(size);
     if (p) g_fallback_bytes += size;
     return p;
 }
@@ -90,5 +118,6 @@ void ggml_aligned_free(void *ptr, size_t size)
         return;
     }
     if (g_fallback_bytes >= size) g_fallback_bytes -= size;
+    if (manual_free(ptr)) return;
     ggml_aligned_free_sys(ptr, size);
 }

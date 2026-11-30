@@ -11,7 +11,7 @@ INTDIR      := build
 SHARED      := ../brain/source
 LIBMODULES  := $(wildcard sce_module/*)
 ABOUT       := $(wildcard sce_sys/about/right.sprx)
-ASSETS      := assets/fonts/NotoSans-Regular.ttf
+ASSETS      := assets/fonts/NotoSans-Regular.ttf assets/knowledge/ps4.txt
 ifeq ($(WITH_MODELS),1)
 ASSETS      += $(wildcard models/*.gguf)
 endif

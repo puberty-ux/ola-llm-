@@ -171,6 +171,8 @@ jobs:
           export VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
           echo "Vulkan ICD: $VK_ICD_FILENAMES"
           mkdir -p ~/.local/share ~/.config
+          # shadPS4 asks a "save migration" question on first run unless its user folders exist
+          for u in 1000 1001 1002 1003 1004; do mkdir -p ~/.local/share/shadPS4/home/$u/{savedata,trophy,inputs}; done
           Xvfb :99 -screen 0 1920x1080x24 >/dev/null 2>&1 &
           export DISPLAY=:99
           sleep 2

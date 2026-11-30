@@ -78,7 +78,7 @@ static std::string find_gguf_in(const std::string &dir, bool want_mmproj)
 static std::string find_gguf(bool want_mmproj)
 {
     std::string p = find_gguf_in(MODEL_DIR, want_mmproj);
-    return p.empty() ? find_gguf_in("/app0/assets/models", want_mmproj) : p;
+    return p.empty() ? find_gguf_in("/app0/models", want_mmproj) : p;
 }
 
 // ---- screenshots --------------------------------------------------------------------------------

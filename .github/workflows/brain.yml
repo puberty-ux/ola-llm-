@@ -182,6 +182,14 @@ jobs:
           cp -R netlibs/include/* "$OO_PS4_TOOLCHAIN/include/"
           cp netlibs/lib/*.a "$OO_PS4_TOOLCHAIN/lib/"
 
+      - name: Web search check (on the runner, with internet)
+        continue-on-error: true
+        run: |
+          sudo apt-get install -y -qq libcurl4-openssl-dev >/dev/null
+          g++ -std=c++17 -O1 -I tools/host_stub ola/source/web.cpp tools/web_check.cpp -lcurl -o web_check
+          ./web_check "latest GoldHEN version PS4"
+          ./web_check "Marvel's Spider-Man PS4 how to beat Rhino" | head -30
+
       - name: Build Ola
         run: |
           mkdir -p ola/sce_module ola/sce_sys/about

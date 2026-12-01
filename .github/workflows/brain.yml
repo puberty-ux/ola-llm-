@@ -149,6 +149,39 @@ jobs:
           gh release download ola-pro -p OlaPro.pkg -D ola/pro --clobber || echo "No Ola Pro build yet: Ola is built without it"
           ls -la ola/pro
 
+      - name: Cache mbedTLS and curl
+        id: netlibs
+        uses: actions/cache@v4
+        with:
+          path: netlibs
+          key: netlibs-mbedtls2.16.12-curl7.64.1-v1
+
+      - name: Build mbedTLS and curl (web search; as Apollo / Nova Vault)
+        if: steps.netlibs.outputs.cache-hit != 'true'
+        run: |
+          TC=$GITHUB_WORKSPACE/brain/cmake/openorbis.cmake
+          git clone -q --depth 1 -b mbedtls-2.16.12 https://github.com/Mbed-TLS/mbedtls
+          sed -i 's|^//#define MBEDTLS_NO_UDBL_DIVISION|#define MBEDTLS_NO_UDBL_DIVISION|' mbedtls/include/mbedtls/config.h
+          cmake -S mbedtls -B mbedtls/orbis -DCMAKE_TOOLCHAIN_FILE=$TC -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_BUILD_TYPE=Release -DENABLE_TESTING=OFF -DENABLE_PROGRAMS=OFF >/dev/null
+          make -C mbedtls/orbis -j4 >/dev/null
+          mkdir -p netlibs/include netlibs/lib
+          cp -R mbedtls/include/mbedtls netlibs/include/
+          cp mbedtls/orbis/library/libmbed*.a netlibs/lib/
+          cp -R netlibs/include/mbedtls "$OO_PS4_TOOLCHAIN/include/" && cp netlibs/lib/*.a "$OO_PS4_TOOLCHAIN/lib/"
+          git clone -q --depth 1 https://github.com/bucanero/oosdk_libraries
+          cmake -S oosdk_libraries/curl-7.64.1 -B curl-orbis -DCMAKE_TOOLCHAIN_FILE=$TC -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_USE_MBEDTLS=1 -DCMAKE_USE_OPENSSL=0 \
+            -DUSE_UNIX_SOCKETS=0 -DENABLE_THREADED_RESOLVER=0 -DENABLE_IPV6=0 -DBUILD_CURL_EXE=0 -DBUILD_SHARED_LIBS=0 \
+            -DCURL_ZLIB=0 -DHTTP_ONLY=1 -DBUILD_TESTING=0 -DCMAKE_BUILD_TYPE=Release >/dev/null
+          make -C curl-orbis -j4 libcurl >/dev/null
+          cp curl-orbis/lib/libcurl.a netlibs/lib/
+          cp -R oosdk_libraries/curl-7.64.1/include/curl netlibs/include/
+          ls -la netlibs/lib
+
+      - name: Install mbedTLS and curl into the toolchain
+        run: |
+          cp -R netlibs/include/* "$OO_PS4_TOOLCHAIN/include/"
+          cp netlibs/lib/*.a "$OO_PS4_TOOLCHAIN/lib/"
+
       - name: Build Ola
         run: |
           mkdir -p ola/sce_module ola/sce_sys/about

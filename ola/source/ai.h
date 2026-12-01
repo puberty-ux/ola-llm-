@@ -15,6 +15,7 @@ struct Request {
     std::string question;
     std::string image_path;        // screenshot to look at, or empty
     std::string title_id;          // game the screenshot came from (folder name), or empty
+    bool web = false;              // search the internet first and answer from the results
 };
 
 struct Screenshot { std::string path, title_id; int64_t mtime = 0; };

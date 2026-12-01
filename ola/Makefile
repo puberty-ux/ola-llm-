@@ -41,20 +41,20 @@ LLAMA_LIBS  := $(shell find $(LLAMA_BUILD) -name 'libmtmd.a' | head -1) \
                $(shell find $(LLAMA_BUILD) -name 'libggml-base.a' | head -1) \
                $(shell find $(LLAMA_BUILD) -name 'libvendor-hash.a' | head -1)
 
-LIBS        := -lc -lkernel -lc++ -lSceSystemService -lSceVideoOut -lSceGnmDriver \
-               -lScePad -lSceUserService
+LIBS        := -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lc -lkernel -lc++ -lSceSystemService -lSceVideoOut -lSceGnmDriver \
+               -lScePad -lSceUserService -lSceSysmodule -lSceNet
 LDFLAGS     := -m elf_x86_64 -pie --script $(TOOLCHAIN)/link.x --eh-frame-hdr -L$(TOOLCHAIN)/lib
 
 OBJS        := $(INTDIR)/main.o $(INTDIR)/gfx.o $(INTDIR)/ai.o $(INTDIR)/pro_switch.o $(INTDIR)/dmem_arena.o $(INTDIR)/ps4_compat.o \
                $(INTDIR)/jbc_jailbreak.o $(INTDIR)/jbc_kernelrw.o $(INTDIR)/jbc_utils.o \
-               $(INTDIR)/voice.o $(INTDIR)/whisper.o $(INTDIR)/whisper-aneforge.o
+               $(INTDIR)/voice.o $(INTDIR)/whisper.o $(INTDIR)/whisper-aneforge.o $(INTDIR)/web.o
 
 all: $(CONTENT_ID).pkg
 
 $(INTDIR):
 	mkdir -p $(INTDIR)
 
-$(INTDIR)/%.o: source/%.cpp source/gfx.h source/ai.h source/pro_switch.h source/voice.h source/third_party/stb_truetype.h | $(INTDIR)
+$(INTDIR)/%.o: source/%.cpp source/gfx.h source/ai.h source/pro_switch.h source/voice.h source/web.h source/third_party/stb_truetype.h | $(INTDIR)
 	$(CXX) $(CXXFLAGS) -o $@ $<
 
 # whisper.cpp (speech to text for voice input), on llama.cpp's ggml; checked out by the workflow

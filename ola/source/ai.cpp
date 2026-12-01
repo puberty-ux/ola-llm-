@@ -13,6 +13,7 @@
 #include <sys/stat.h>
 #include <orbis/libkernel.h>
 
+#include "web.h"
 #include "llama.h"
 #include "mtmd.h"
 #include "mtmd-helper.h"
@@ -219,7 +220,7 @@ static const char *STYLE =
     " Don't help with pirating games.";
 
 // ---- prompt -------------------------------------------------------------------------------------------
-static std::string build_prompt(const Request &r, bool with_image)
+static std::string build_prompt(const Request &r, bool with_image, const std::string &web_ctx, bool web_failed)
 {
     std::string game = game_name(r.title_id);
     std::string sys;
@@ -234,12 +235,17 @@ static std::string build_prompt(const Request &r, bool with_image)
     } else {
         sys = "You are Ola, a friendly and helpful assistant that runs offline on the user's PS4 (jailbroken with GoldHEN). "
               "Help with questions about the PS4, games, homebrew and anything else. Explain technical things simply so anyone "
-              "can follow. Keep answers under 150 words unless asked for detail. You can't browse the internet or change "
-              "settings yet.";
+              "can follow. Keep answers under 150 words unless asked for detail. You can't change PS4 settings (Ola Pro can).";
         sys += STYLE;
         std::string notes = ps4_notes(r.question);
         if (!notes.empty()) sys += "\nFacts you can rely on (use them when they answer the question):\n" + notes;
     }
+    if (!web_ctx.empty())
+        sys += "\nYou just searched the internet for this question. Results, numbered [1], [2]... (answer from them when "
+               "they answer the question and name the site you used, like 'according to ign.com'; if they don't answer it, "
+               "say so):\n" + web_ctx;
+    else if (web_failed)
+        sys += "\nA web search was tried but the PS4 couldn't reach the internet, so answer from what you know.";
     std::string p = "<|im_start|>system\n" + sys + "<|im_end|>\n";
     size_t start = r.history.size() > 4 ? r.history.size() - 4 : 0;
     for (size_t i = start; i < r.history.size(); i++) {
@@ -250,6 +256,68 @@ static std::string build_prompt(const Request &r, bool with_image)
     if (with_image) p += std::string(mtmd_default_marker()) + "\n";
     p += r.question + "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
     return p;
+}
+
+static double secs_now() { return (double)sceKernelGetProcessTime() / 1e6; }
+
+// ---- web search -------------------------------------------------------------------------------------------
+// Searches, reads the best page, and returns numbered results plus the page's most relevant paragraphs for the
+// prompt. sources gets the sites to name under the answer.
+static std::string web_context(const Request &r, std::string &sources, bool &failed)
+{
+    std::string q = r.question;
+    if (r.mode == Mode::Game) {
+        std::string g = game_name(r.title_id);
+        q = (g.empty() ? std::string("PS4 game") : g) + " " + q;
+    } else if (q.find("PS4") == std::string::npos && q.find("ps4") == std::string::npos &&
+               (q.find("GoldHEN") != std::string::npos || q.find("jailbreak") != std::string::npos || q.find("homebrew") != std::string::npos))
+        q += " PS4";
+    std::string old_status;
+    { std::lock_guard<std::mutex> l(mu); old_status = st_status; }
+    set_status("Searching the web…");
+    double t0 = secs_now();
+    std::vector<web::Hit> hits;
+    std::string why;
+    bool ok = web::search(q, hits, why);
+    if (g_log) { fprintf(g_log, "[ola] web search \"%s\": %d results in %.1f s %s\n", q.c_str(), (int)hits.size(), secs_now() - t0, why.c_str()); fflush(g_log); }
+    if (!ok) { failed = true; set_status(old_status); return ""; }
+    std::string ctx;
+    std::vector<std::string> sites;
+    for (size_t i = 0; i < hits.size() && i < 4; i++) {
+        std::string site = web::site_of(hits[i].url);
+        ctx += "[" + std::to_string(i + 1) + "] " + hits[i].title + " (" + site + ")\n";
+        if (!hits[i].snippet.empty()) ctx += hits[i].snippet + "\n";
+        if (i < 3 && std::find(sites.begin(), sites.end(), site) == sites.end()) sites.push_back(site);
+    }
+    // the most relevant paragraphs of the first page that can be read
+    auto qw = words_of(r.question);
+    for (size_t i = 0; i < hits.size() && i < 2 && !cancel_flag; i++) {
+        set_status("Reading " + web::site_of(hits[i].url) + "…");
+        std::string text;
+        if (!web::page_text(hits[i].url, text, 80000)) continue;
+        std::vector<std::pair<int, std::string>> paras;
+        size_t p = 0;
+        while (p < text.size()) {
+            size_t e = text.find('\n', p);
+            if (e == std::string::npos) e = text.size();
+            std::string para = text.substr(p, e - p);
+            p = e + 1;
+            if (para.size() < 80) continue;   // menus, buttons, captions
+            int s = 0;
+            for (auto &w : words_of(para)) s += qw.count(w);
+            if (s > 0) paras.push_back({ s, para.substr(0, 600) });
+        }
+        std::stable_sort(paras.begin(), paras.end(), [](const std::pair<int, std::string> &a, const std::pair<int, std::string> &b) { return a.first > b.first; });
+        std::string from;
+        for (size_t k = 0; k < paras.size() && k < 3 && from.size() < 1400; k++) from += paras[k].second + "\n";
+        if (from.empty()) continue;
+        ctx += "\nFrom [" + std::to_string(i + 1) + "] " + web::site_of(hits[i].url) + ":\n" + from;
+        break;
+    }
+    if (g_log) { fprintf(g_log, "[ola] web context %d chars\n", (int)ctx.size()); fflush(g_log); }
+    for (size_t i = 0; i < sites.size(); i++) sources += (i ? ", " : "") + sites[i];
+    set_status(old_status);
+    return ctx;
 }
 
 // ---- worker ---------------------------------------------------------------------------------------------
@@ -319,15 +387,18 @@ static void make_thumb(const mtmd_bitmap *bm)
     thumb.swap(t); thumb_w = tw; thumb_h = th; thumb_ok = true;
 }
 
-static double secs_now() { return (double)sceKernelGetProcessTime() / 1e6; }
-
 static void run_job(const Request &r)
 {
     double t_start = secs_now();
     if (g_log) { fprintf(g_log, "\n[ola] question (%s%s): %s\n", r.mode == Mode::Game ? "game" : "chat", r.image_path.empty() ? "" : " + screenshot", r.question.c_str()); fflush(g_log); }
     llama_memory_clear(llama_get_memory(lctx), true);
     bool want_image = !r.image_path.empty() && mctx;
-    std::string prompt = build_prompt(r, want_image);
+    std::string web_ctx, sources;
+    bool web_failed = false;
+    if (r.web) web_ctx = web_context(r, sources, web_failed);
+    if (cancel_flag) return;
+    if (web_failed) emit("(I couldn't reach the internet, so this is from what I already know.)\n\n");
+    std::string prompt = build_prompt(r, want_image, web_ctx, web_failed);
     llama_pos n_past = 0;
 
     if (want_image) {
@@ -389,6 +460,7 @@ static void run_job(const Request &r)
     }
     llama_sampler_free(smpl);
     double t_end = secs_now();
+    if (!sources.empty() && !cancel_flag && n_written > 0) emit("\n\nSources: " + sources);
     if (g_log) { fprintf(g_log, "[ola] wrote %d tokens in %.1f s (%.1f tokens/s)\n[ola] answer: %s\n", n_written, t_end - t_read, t_end > t_read ? n_written / (t_end - t_read) : 0.0, full.c_str()); fflush(g_log); }
     log_memory("after answer");
 }

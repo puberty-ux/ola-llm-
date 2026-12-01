@@ -33,6 +33,13 @@ A PS4 with GoldHEN 2.3 or newer (plugins enabled). Developed for firmware 9.00.
 The plugin approach follows [vcfg](https://github.com/Melnikoff07/vcfg) and the [GoldHEN plugins](https://github.com/GoldHEN/GoldHEN_Plugins_Repository). The planned GPU engine builds on [Garlic LLM](https://github.com/leonardo-alegria/garlic-llm) (GPL-3.0).
 
 
+## Web search in Ola
+
+Ola (the small model over your game) can look things up before it answers: it searches DuckDuckGo (Wikipedia as a
+backup), reads the best page, and answers from what it found with the sites under the answer. It is on by default;
+press Square on the Chat tab to turn it off or on. In Game Help it is used for questions you type or say, not for the
+screenshot quick questions. The PS4 needs internet, and the DNS you use must allow normal websites.
+
 ## Ola Pro (Qwen3.5-9B)
 
 Ola's PS4 tab switches to **Ola Pro**: Qwen3.5-9B on the PS4's GPU with web research, PS4 tools (it always asks

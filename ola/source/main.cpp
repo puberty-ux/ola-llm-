@@ -4,7 +4,8 @@
 //   Chat       ask anything about your PS4, games or homebrew
 //   PS4        switch to Ola Pro (Qwen3.5-9B on the GPU: web research, PS4 tools, voice)
 //
-// Controls: L1/R1 switch tabs, X type, hold R2 to talk, Triangle quick questions, Square ask about your screenshot,
+// Controls: L1/R1 switch tabs, X type, hold R2 to talk, Triangle quick questions, Square ask about your screenshot
+// (Game Help) or turn web search on and off (Chat),
 // Up/Down scroll, Circle stop/close, hold Circle 2 s to quit. PS button returns to your game and
 // Ola stays loaded in the background, ready for the next question.
 
@@ -18,6 +19,7 @@
 #include <orbis/Pad.h>
 #include <orbis/UserService.h>
 
+#include <algorithm>
 #include "gfx.h"
 #include "ai.h"
 #include "pro_switch.h"
@@ -84,10 +86,27 @@ static const std::vector<std::string> QUICK_CHAT = {
     "What's the difference between rest mode and turning off?", "Recommend a game like Spider-Man",
 };
 
-static bool pro_confirm = false;
+static bool pro_confirm = false;   // "Close your game and open Ola Pro?" is showing
 static int g_user = 0;
 static float voice_levels[48];
-static int voice_nlev = 0;   // "Close your game and open Ola Pro?" is showing
+static int voice_nlev = 0;
+
+// Web search before answering (Square on the Chat tab turns it on or off; remembered in /data/ola/settings.txt).
+// In Game Help it is used for typed and spoken questions, not for the screenshot quick questions.
+static bool web_on = true;
+static void web_load()
+{
+    FILE *f = fopen("/data/ola/settings.txt", "r");
+    if (!f) return;
+    char line[64];
+    while (fgets(line, sizeof(line), f)) if (!strncmp(line, "web=", 4)) web_on = line[4] == '1';
+    fclose(f);
+}
+static void web_save()
+{
+    FILE *f = fopen("/data/ola/settings.txt", "w");
+    if (f) { fprintf(f, "web=%d\n", web_on ? 1 : 0); fclose(f); }
+}
 
 static std::string toast;
 static uint64_t toast_until = 0;
@@ -105,6 +124,7 @@ static void send(const std::string &question)
     Request r;
     r.mode = tab == TAB_GAME ? Mode::Game : Mode::Chat;
     r.question = question;
+    r.web = web_on && !(tab == TAB_GAME && std::find(QUICK_GAME.begin(), QUICK_GAME.end(), question) != QUICK_GAME.end());
     for (auto &m : msgs[tab]) if (!m.streaming && !m.text.empty()) r.history.push_back({ m.user, m.text });
 
     Msg um;
@@ -419,6 +439,7 @@ static void draw_input_bar()
         draw_pill_hint(hx, hy, "R2", "Hold to talk");
         draw_hint(hx, hy, 't', "Quick questions");
         if (tab == TAB_GAME) draw_hint(hx, hy, 's', "What should I do next?");
+        else draw_hint(hx, hy, 's', web_on ? "Web search: on" : "Web search: off");
         draw_pill_hint(hx, hy, "L1 R1", "Switch");
         draw_hint(hx, hy, 'o', g_ai.busy() ? "Stop" : "Hold to quit");
     }
@@ -627,6 +648,11 @@ static bool handle_input()
     if (pressed & ORBIS_PAD_BUTTON_CROSS) { if (tab == TAB_PS4) pro_confirm = true; else { kb_open = true; kb_row = 1; kb_col = 0; } }
     if (pressed & ORBIS_PAD_BUTTON_TRIANGLE) { if (tab != TAB_PS4) { quick_open = true; quick_sel = 0; } }
     if ((pressed & ORBIS_PAD_BUTTON_SQUARE) && tab == TAB_GAME) send(QUICK_GAME[0]);
+    else if ((pressed & ORBIS_PAD_BUTTON_SQUARE) && tab == TAB_CHAT) {
+        web_on = !web_on;
+        web_save();
+        show_toast(web_on ? "Web search on: Ola looks things up before answering" : "Web search off: answers from what Ola knows");
+    }
     if ((pressed & ORBIS_PAD_BUTTON_CIRCLE) && g_ai.busy()) g_ai.cancel();
     if (pressed & (ORBIS_PAD_BUTTON_UP | 0x40000000)) scroll_px[tab] += 120;
     if (pressed & (ORBIS_PAD_BUTTON_DOWN | 0x80000000)) scroll_px[tab] = std::max(0, scroll_px[tab] - 120);
@@ -657,6 +683,7 @@ int main()
     int user = 0;
     if (sceUserServiceGetInitialUser(&user) == 0) pad_handle = scePadOpen(user, 0, 0, nullptr);
     g_user = user;
+    web_load();
 
     g_ai.start();
 

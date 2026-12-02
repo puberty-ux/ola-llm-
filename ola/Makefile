@@ -2,7 +2,7 @@
 # Needs OO_PS4_TOOLCHAIN, LLAMA_SRC and LLAMA_BUILD (see .github/workflows/brain.yml).
 
 TITLE       := Ola
-VERSION     := 0.10
+VERSION     := 0.11
 TITLE_ID    := OLAL00010
 CONTENT_ID  := IV0000-OLAL00010_00-OLAASSISTANT0000
 

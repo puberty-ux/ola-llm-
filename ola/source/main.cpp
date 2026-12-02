@@ -20,6 +20,7 @@
 #include <orbis/UserService.h>
 
 #include <algorithm>
+#include <unistd.h>
 #include "gfx.h"
 #include "ai.h"
 #include "pro_switch.h"
@@ -661,15 +662,30 @@ static bool handle_input()
 }
 
 // ---- main ---------------------------------------------------------------------------------------------
+// Startup steps are written to /data/ola/startup.txt as they happen, so if Ola closes on its own the last line
+// shows where. (Before the jailbreak only the app's own folders can be written, so the first line comes after it.)
+static void step(const char *what)
+{
+    FILE *f = fopen("/data/ola/startup.txt", "a");
+    if (!f) return;
+    fprintf(f, "%s\n", what);
+    fflush(f);
+    fsync(fileno(f));
+    fclose(f);
+}
+
 int main()
 {
     static uint8_t jb_backup[512];
     ola_syscall(500, 2 /* GoldHEN jailbreak: lets Ola read screenshots and /data */, jb_backup);
     mkdir("/data/ola", 0777);
+    { FILE *f = fopen("/data/ola/startup.txt", "w"); if (f) { fputs("Ola 0.11 starting\n1 jailbreak done\n", f); fclose(f); } }
     mkdir("/data/ola/models", 0777);
     mkdir("/data/ola/guides", 0777);
 
+    step("2 folders made, opening the screen");
     if (!G.init("/app0/assets/fonts/NotoSans-Regular.ttf")) {
+        step("2 FAILED: screen or font");
         FILE *f = fopen("/data/ola/ola_error.txt", "w");
         if (f) { fputs("Screen setup failed\n", f); fclose(f); }
         sceSystemServiceLoadExec("exit", nullptr);
@@ -678,6 +694,7 @@ int main()
 
     OrbisUserServiceInitializeParams up;
     up.priority = ORBIS_KERNEL_PRIO_FIFO_LOWEST;
+    step("3 screen ready, opening the controller");
     sceUserServiceInitialize(&up);
     scePadInit();
     int user = 0;
@@ -685,7 +702,9 @@ int main()
     g_user = user;
     web_load();
 
+    step("4 controller ready, starting the AI");
     g_ai.start();
+    step("5 AI thread started, drawing");
 
     uint64_t last_draw = 0;
     std::string last_status;
@@ -751,6 +770,8 @@ int main()
             pending = false;
             draw();
             last_draw = t;
+            static bool first = true;
+            if (first) { first = false; step("6 first screen drawn"); }
         } else {
             sceKernelUsleep(16000);
         }

@@ -676,18 +676,31 @@ static void step(const char *what)
 
 int main()
 {
+    // The screen is opened before GoldHEN's jailbreak: with the jailbreak's changed process rights the PS4 may
+    // refuse a mini app its screen. If it still fails, it is tried again after the jailbreak.
+    bool screen = G.init("/app0/assets/fonts/NotoSans-Regular.ttf");
+    std::string err1 = screen ? "" : G.error();
+
     static uint8_t jb_backup[512];
     ola_syscall(500, 2 /* GoldHEN jailbreak: lets Ola read screenshots and /data */, jb_backup);
     mkdir("/data/ola", 0777);
-    { FILE *f = fopen("/data/ola/startup.txt", "w"); if (f) { fputs("Ola 0.11 starting\n1 jailbreak done\n", f); fclose(f); } }
+    {
+        FILE *f = fopen("/data/ola/startup.txt", "w");
+        if (f) {
+            fprintf(f, "Ola 0.11 starting\n1 screen before jailbreak: %s\n", screen ? "ok" : err1.c_str());
+            fclose(f);
+        }
+    }
     mkdir("/data/ola/models", 0777);
     mkdir("/data/ola/guides", 0777);
 
-    step("2 folders made, opening the screen");
-    if (!G.init("/app0/assets/fonts/NotoSans-Regular.ttf")) {
-        step("2 FAILED: screen or font");
+    if (!screen) {
+        screen = G.init("/app0/assets/fonts/NotoSans-Regular.ttf");
+        step(screen ? "2 screen after jailbreak: ok" : ("2 screen after jailbreak: " + G.error()).c_str());
+    }
+    if (!screen) {
         FILE *f = fopen("/data/ola/ola_error.txt", "w");
-        if (f) { fputs("Screen setup failed\n", f); fclose(f); }
+        if (f) { fprintf(f, "Screen setup failed\nbefore jailbreak: %s\nafter jailbreak: %s\n", err1.c_str(), G.error().c_str()); fclose(f); }
         sceSystemServiceLoadExec("exit", nullptr);
         return 0;
     }

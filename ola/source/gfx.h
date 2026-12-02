@@ -17,7 +17,8 @@ class Gfx {
 public:
     static const int W = 1920, H = 1080;
 
-    bool init(const char *font_path);       // false if the screen or font failed
+    bool init(const char *font_path);       // false if the screen or font failed (error() says which step)
+    const std::string &error() const { return err_; }
     void begin_frame();                     // copies the cached background into the back buffer
     void end_frame();                       // waits for the free framebuffer, copies, flips
 
@@ -54,9 +55,11 @@ private:
     uint32_t *back_ = nullptr, *bg_ = nullptr;
     void *fb_[2] = { nullptr, nullptr };
     int video_ = -1, cur_ = 0;
+    bool registered_ = false;
     int64_t flip_count_ = 0;
     int64_t last_flip_[2] = { -1, -1 };
     void *flip_queue_ = nullptr;
+    std::string err_;
     std::vector<uint8_t> font_data_;
     void *font_ = nullptr;          // stbtt_fontinfo
     std::unordered_map<uint64_t, Glyph> cache_;

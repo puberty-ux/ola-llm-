@@ -14,47 +14,69 @@
 
 static const size_t FB_BYTES = (size_t)Gfx::W * Gfx::H * 4;
 
+static std::string hexcode(int v) { char b[16]; snprintf(b, sizeof(b), "0x%08X", (unsigned)v); return b; }
+
 bool Gfx::init(const char *font_path)
 {
-    FILE *ff = fopen(font_path, "rb");
-    if (!ff) return false;
-    fseek(ff, 0, SEEK_END);
-    long fsz = ftell(ff);
-    fseek(ff, 0, SEEK_SET);
-    font_data_.resize(fsz > 0 ? (size_t)fsz : 0);
-    size_t got = fsz > 0 ? fread(font_data_.data(), 1, (size_t)fsz, ff) : 0;
-    fclose(ff);
-    if (got != font_data_.size() || got == 0) return false;
-    stbtt_fontinfo *fi = new stbtt_fontinfo;
-    if (!stbtt_InitFont(fi, font_data_.data(), stbtt_GetFontOffsetForIndex(font_data_.data(), 0))) return false;
-    font_ = fi;
+    err_.clear();
+    if (!font_) {
+        FILE *ff = fopen(font_path, "rb");
+        if (!ff) { err_ = std::string("font file not found: ") + font_path; return false; }
+        fseek(ff, 0, SEEK_END);
+        long fsz = ftell(ff);
+        fseek(ff, 0, SEEK_SET);
+        font_data_.resize(fsz > 0 ? (size_t)fsz : 0);
+        size_t got = fsz > 0 ? fread(font_data_.data(), 1, (size_t)fsz, ff) : 0;
+        fclose(ff);
+        if (got != font_data_.size() || got == 0) { err_ = "font file could not be read (" + std::to_string(fsz) + " bytes)"; return false; }
+        stbtt_fontinfo *fi = new stbtt_fontinfo;
+        if (!stbtt_InitFont(fi, font_data_.data(), stbtt_GetFontOffsetForIndex(font_data_.data(), 0))) { err_ = "font file is damaged"; return false; }
+        font_ = fi;
+    }
 
-    video_ = sceVideoOutOpen(ORBIS_VIDEO_USER_MAIN, ORBIS_VIDEO_OUT_BUS_MAIN, 0, 0);
-    if (video_ < 0) return false;
-    OrbisKernelEqueue q;
-    if (sceKernelCreateEqueue(&q, "ola flip queue") < 0) return false;
-    flip_queue_ = (void *)q;
-    sceVideoOutAddFlipEvent(q, video_, 0);
+    int rc;
+    if (video_ < 0) {
+        video_ = sceVideoOutOpen(ORBIS_VIDEO_USER_MAIN, ORBIS_VIDEO_OUT_BUS_MAIN, 0, 0);
+        if (video_ < 0) { err_ = "sceVideoOutOpen " + hexcode(video_); video_ = -1; return false; }
+    }
+    if (!flip_queue_) {
+        OrbisKernelEqueue q;
+        if ((rc = sceKernelCreateEqueue(&q, "ola flip queue")) < 0) { err_ = "sceKernelCreateEqueue " + hexcode(rc); return false; }
+        flip_queue_ = (void *)q;
+        sceVideoOutAddFlipEvent(q, video_, 0);
+    }
 
     // Two framebuffers in GPU-visible write-combined memory, like Payload Guest (prot 0x33, type 3).
-    const size_t align = 0x200000;
-    size_t total = (FB_BYTES * 2 + align - 1) / align * align;
-    off_t phys = 0;
-    if (sceKernelAllocateDirectMemory(0, sceKernelGetDirectMemorySize(), total, align, 3, &phys) < 0) return false;
-    void *mem = nullptr;
-    if (sceKernelMapDirectMemory(&mem, total, 0x33, 0, phys, align) < 0) return false;
-    fb_[0] = mem;
-    fb_[1] = (uint8_t *)mem + FB_BYTES;
+    if (!fb_[0]) {
+        const size_t align = 0x200000;
+        size_t total = (FB_BYTES * 2 + align - 1) / align * align;
+        off_t phys = 0;
+        if ((rc = sceKernelAllocateDirectMemory(0, sceKernelGetDirectMemorySize(), total, align, 3, &phys)) < 0) {
+            err_ = "sceKernelAllocateDirectMemory " + hexcode(rc) + " (pool " + std::to_string(sceKernelGetDirectMemorySize() >> 20) + " MiB)";
+            return false;
+        }
+        void *mem = nullptr;
+        if ((rc = sceKernelMapDirectMemory(&mem, total, 0x33, 0, phys, align)) < 0) {
+            err_ = "sceKernelMapDirectMemory " + hexcode(rc);
+            sceKernelReleaseDirectMemory(phys, total);
+            return false;
+        }
+        fb_[0] = mem;
+        fb_[1] = (uint8_t *)mem + FB_BYTES;
+    }
 
-    OrbisVideoOutBufferAttribute attr;
-    sceVideoOutSetBufferAttribute(&attr, 0x80000000, 1, 0, W, H, W);
-    if (sceVideoOutRegisterBuffers(video_, 0, fb_, 2, &attr) < 0) return false;
-    sceVideoOutSetFlipRate(video_, 0);
-    last_flip_[0] = last_flip_[1] = -2;
+    if (!registered_) {
+        OrbisVideoOutBufferAttribute attr;
+        sceVideoOutSetBufferAttribute(&attr, 0x80000000, 1, 0, W, H, W);
+        if ((rc = sceVideoOutRegisterBuffers(video_, 0, fb_, 2, &attr)) < 0) { err_ = "sceVideoOutRegisterBuffers " + hexcode(rc); return false; }
+        registered_ = true;
+        sceVideoOutSetFlipRate(video_, 0);
+        last_flip_[0] = last_flip_[1] = -2;
+    }
 
-    back_ = (uint32_t *)malloc(FB_BYTES);
-    bg_ = (uint32_t *)malloc(FB_BYTES);
-    if (!back_ || !bg_) return false;
+    if (!back_) back_ = (uint32_t *)malloc(FB_BYTES);
+    if (!bg_) bg_ = (uint32_t *)malloc(FB_BYTES);
+    if (!back_ || !bg_) { err_ = "not enough memory for the screen buffers"; return false; }
     build_background();
     return true;
 }
